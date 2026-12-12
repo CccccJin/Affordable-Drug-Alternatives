@@ -3,7 +3,6 @@ import { Box, Paper, Typography, useTheme, alpha } from '@mui/material';
 import {
   CategoryOutlined as AreasIcon,
   TrendingDownOutlined as SavingsIcon,
-  SavingsOutlined as MaxIcon,
   ScienceOutlined as CompoundIcon,
 } from '@mui/icons-material';
 import { HEADLINE } from '../../data/researchData';
@@ -21,25 +20,19 @@ const FINDINGS: Finding[] = [
     icon: <AreasIcon fontSize="small" />,
     metric: String(HEADLINE.areas),
     title: 'Therapeutic areas',
-    detail: 'Originator drugs benchmarked against affordable alternatives.',
+    detail: 'Historical case studies in the original report.',
   },
   {
     icon: <SavingsIcon fontSize="small" />,
-    metric: `~${HEADLINE.avgSavings}%`,
-    title: 'Average cost reduction',
-    detail: 'Mean saving of the alternative vs. the originator across therapies.',
-  },
-  {
-    icon: <MaxIcon fontSize="small" />,
-    metric: `${HEADLINE.maxSavings}%`,
-    title: 'Maximum reduction',
-    detail: `Largest saving, in ${HEADLINE.maxSavingsArea}, from generic substitution.`,
+    metric: String(HEADLINE.annual),
+    title: 'Annual comparisons',
+    detail: 'Annual estimates use the region and assumptions of each case.',
   },
   {
     icon: <CompoundIcon fontSize="small" />,
-    metric: HEADLINE.compounds.toLocaleString(),
-    title: 'Compounds indexed',
-    detail: 'ChEMBL 35 export searched with Tanimoto + ChemBERTa similarity.',
+    metric: String(HEADLINE.course),
+    title: 'Per-course comparisons',
+    detail: 'Course estimates have a different time basis from annual estimates.',
   },
 ];
 
@@ -50,7 +43,7 @@ export const KeyFindings: React.FC = () => {
     <Box
       sx={{
         display: 'grid',
-        gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' },
+        gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(3, 1fr)' },
         gap: 2,
       }}
     >

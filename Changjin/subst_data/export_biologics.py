@@ -1,38 +1,20 @@
-"""Precompute the Purple Book biologic groups the frontend needs.
+"""Export licensed Purple Book presentations and their named reference.
 
-The Orange Book export (`export_frontend.py`) covers small molecules rated
-``AB*``. It leaves out the entire biologics side, which `grade.py` already
-adjudicates -- rule ``A3`` for a 351(k) *interchangeable* biologic against its
-reference product, ``B4`` for a biosimilar that is not interchangeable -- and
-which `COVERAGE_REPORT.md` already documents. That omission hides the largest
-figures in the dataset by roughly two orders of magnitude: the biggest absolute
-saving in the Orange Book export is about $84 per unit, while Stelara against
-Yesintek is about $26,900 per mL.
-
-Two things make a biologic group different from an Orange Book group, and both
-shape the payload:
-
-*Grade varies within a group.* Every member of an ``AB*`` group is grade A. A
-biologic family holds the reference product, interchangeable follow-ons (grade
-A, pharmacy substitution) and biosimilars that are not interchangeable (grade
-B, prescriber authorisation). The grade therefore rides on the member, not the
-group.
-
-*Prices are only comparable within a pricing unit.* NADAC prices Humira per
-syringe (``EA``) and Hyrimoz per millilitre (``ML``); those numbers cannot be
-subtracted from one another. Savings are computed per unit and a member priced
-in a different unit is listed without one, rather than being folded into a
-comparison it does not belong in.
+A family is keyed by both FDA reference names. Each NADAC package can
+contribute to at most one presentation. Missing or ambiguous links still
+leave the licensing evidence available.
 
     python price_compare.py export-biologics
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 
-from .grade import biologic_relationship
+from .grade import biologic_relationship, catalogue_payload, reference_key
+from .nadac import NADAC_DISCLAIMER, PACKAGE_JOIN
 from datetime import date
 from pathlib import Path
 
@@ -42,17 +24,59 @@ OUT_PATH = (Path(__file__).resolve().parents[1]
             / "frontend" / "public" / "data" / "biologics.json")
 
 
-def _acquisition_costs(conn) -> dict[str, list[tuple[float, str]]]:
-    """Cheapest NADAC price per application, per pricing unit."""
-    out: dict[str, list[tuple[float, str]]] = defaultdict(list)
-    rows = conn.execute(
-        "SELECT np.appl_no, MIN(n.acquisition_cost) p, n.pricing_unit u "
-        "FROM ndc_product np JOIN nadac_acquisition_cost n ON n.ndc9 = np.ndc9 "
-        "WHERE np.appl_no IS NOT NULL "
-        "GROUP BY np.appl_no, n.pricing_unit"
-    )
-    for row in rows:
-        out[row["appl_no"]].append((row["p"], row["u"]))
+_DEVICES = {
+    "PRE-FILLED SYRINGE": r"\b(?:SYRINGE|SYR)\b",
+    "AUTOINJECTOR": r"\b(?:AUTOINJECTOR|PEN)\b",
+    "SINGLE-DOSE VIAL": r"\b(?:VIAL|VL)\b",
+    "MULTI-DOSE VIAL": r"\b(?:VIAL|VL)\b",
+}
+_MASS_VOLUME = re.compile(r"(?<![\d.])(\d*\.?\d+)\s*MG\s*/\s*(\d*\.?\d+)?\s*ML\b", re.I)
+
+
+def _dose(text):
+    matches = _MASS_VOLUME.findall(text or "")
+    if len(matches) == 1:
+        amount, volume = matches[0]
+        return float(amount), float(volume or 1)
+    return None
+
+
+def _matches(product, quote) -> bool:
+    """Do not infer a strength, device or product from a BLA or unit alone."""
+    name = product["proprietary_name"].upper()
+    description = (quote["description"] or "").upper()
+    device = _DEVICES.get((product["presentation"] or "").upper())
+    if (not name or name != (quote["brand_name"] or "").upper()
+            or not re.match(re.escape(name) + r"\b", description)
+            or not device or not re.search(device, description)
+            or not product["route"] or product["route"] != (quote["route"] or "").upper()
+            or product["dosage_form"] != (quote["dosage_form"] or "").upper().split(",")[0]
+            or quote["pricing_unit"] not in ("ML", "EA")):
+        return False
+    strength = _dose(product["strength"])
+    active = json.loads(quote["active_ingredients"] or "[]")
+    return (strength is not None and len(active) == 1
+            and (active[0].get("name") or "").upper().strip() in
+            {product["proper_name_key"], product["ref_proper_name_key"] or product["proper_name_key"]}
+            and strength == _dose(active[0].get("strength")) == _dose(description))
+
+
+def _acquisition_costs(conn, products):
+    by_application = defaultdict(list)
+    for row in products:
+        by_application[row["appl_no"]].append(row)
+    out = {}
+    for quote in conn.execute(
+        "SELECT np.appl_no, np.brand_name, np.route, np.dosage_form, np.active_ingredients, "
+        "n.ndc11, n.effective_date, n.description, n.acquisition_cost, n.pricing_unit "
+        "FROM ndc_product np JOIN nadac_acquisition_cost n ON n.ndc9 = np.ndc9 " + PACKAGE_JOIN +
+        "WHERE np.appl_no LIKE 'BLA%' AND n.acquisition_cost > 0 "
+        "ORDER BY n.acquisition_cost, n.ndc11"
+    ):
+        matches = [p for p in by_application[quote["appl_no"]] if _matches(p, quote)]
+        if len(matches) == 1:
+            p = matches[0]
+            out.setdefault((p["appl_no"], p["product_no"]), quote)
     return out
 
 
@@ -77,36 +101,34 @@ def _grade_against_reference(row, reference) -> tuple[str, str]:
 
 
 def build_payload(conn) -> dict:
-    prices = _acquisition_costs(conn)
+    products = conn.execute(
+        "SELECT * FROM pb_product WHERE marketing_status='Rx' "
+        "ORDER BY bla_no, product_no"
+    ).fetchall()
+    prices = _acquisition_costs(conn, products)
 
     # A family is a reference product plus everything licensed against it.
-    # Keyed on the reference proper name, which is what a 351(k) filing names.
-    families: dict[str, list[dict]] = defaultdict(list)
-    for row in conn.execute(
-        "SELECT bla_no, appl_no, applicant, proprietary_name, proper_name, "
-        "       proper_name_key, license_type, is_interchangeable, is_biosimilar, "
-        "       strength, dosage_form, route, marketing_status, ref_proper_name, "
-        "       ref_proper_name_key, ref_proprietary_name "
-        "FROM pb_product WHERE marketing_status = 'Rx'"
-    ):
-        key = row["ref_proper_name_key"] or row["proper_name_key"]
+    # Multiple originators can share the same proper name.
+    families: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for row in products:
+        key = reference_key(row)
         if not key:
             continue
-        entries = prices.get(row["appl_no"], [(None, None)])
-        for price, unit in entries:
-            families[key].append({
-                "row": row,
-                "b": row["bla_no"], "a": row["appl_no"],
-                "t": row["proprietary_name"], "m": row["applicant"],
-                "lt": row["license_type"],
-                "r": row["route"], "df": row["dosage_form"], "s": row["strength"],
-                "p": round(price, 5) if price is not None else None,
-                "u": unit,
-                "ref": row["ref_proprietary_name"] or None,
-            })
+        quote = prices.get((row["appl_no"], row["product_no"]))
+        families[key].append({
+            "row": row, "b": row["bla_no"], "a": row["appl_no"], "no": row["product_no"],
+            "t": row["proprietary_name"], "m": row["applicant"], "lt": row["license_type"],
+            "r": row["route"], "df": row["dosage_form"], "s": row["strength"],
+            "device": row["presentation"],
+            "p": round(quote["acquisition_cost"], 5) if quote else None,
+            "u": quote["pricing_unit"] if quote else None,
+            "ndc": quote["ndc11"] if quote else None,
+            "date": quote["effective_date"] if quote else None,
+            "ref": row["ref_proprietary_name"] or None,
+        })
 
     groups = []
-    for key, members in sorted(families.items()):
+    for (key, _), members in sorted(families.items()):
         # A family with no follow-on is just an originator; there is nothing to
         # substitute and nothing to say about it.
         if not any(m["lt"].startswith("351(k)") for m in members):
@@ -119,47 +141,33 @@ def build_payload(conn) -> dict:
         reference = next((m["row"] for m in members if m["lt"] == "351(a)"), None)
         for member in members:
             grade, rule = _grade_against_reference(member["row"], reference)
-            member["g"] = grade
+            member["g"] = grade if rule or grade == "reference" else "unverified"
             member["rule"] = rule
             del member["row"]
 
-        # Savings are per pricing unit, because $/EA and $/ML do not compare.
-        savings = []
-        by_unit: dict[str, list[dict]] = defaultdict(list)
+        # Show a difference only for two identified, like-for-like presentations.
+        comparable = defaultdict(list)
         for member in members:
-            if member["p"] is not None and member["u"]:
-                by_unit[member["u"]].append(member)
-        for unit, priced in by_unit.items():
-            originators = [m for m in priced if m["lt"] == "351(a)"]
-            followons = [m for m in priced if m["lt"].startswith("351(k)")]
-            if not originators or not followons:
+            if member["p"] and member["u"] and (member["rule"] or member["g"] == "reference"):
+                comparable[(member["u"], member["df"], member["r"],
+                            member["device"], _dose(member["s"]))].append(member)
+        savings = []
+        for priced in comparable.values():
+            origins = [m for m in priced if m["g"] == "reference"]
+            followers = [m for m in priced if m["rule"] in ("A3", "B4")]
+            if len(origins) != 1 or not followers:
                 continue
-            # Dearest originator against cheapest follow-on, matching the
-            # Orange Book export's choice of baseline.
-            baseline = max(originators, key=lambda m: m["p"])
-            cheapest = min(followons, key=lambda m: m["p"])
+            baseline = origins[0]
+            cheapest = min(followers, key=lambda m: m["p"])
             if baseline["p"] <= cheapest["p"]:
                 continue
             savings.append({
-                "u": unit,
-                "from": baseline["t"], "fp": baseline["p"],
-                "to": cheapest["t"], "tp": cheapest["p"],
-                "g": cheapest["g"],
+                "u": baseline["u"], "s": baseline["s"], "device": baseline["device"],
+                "from": baseline["t"], "fp": baseline["p"], "fn": baseline["ndc"],
+                "to": cheapest["t"], "tp": cheapest["p"], "tn": cheapest["ndc"],
+                "g": cheapest["g"], "rule": cheapest["rule"],
                 "sv": round((baseline["p"] - cheapest["p"]) / baseline["p"] * 100, 1),
             })
-
-        # The Purple Book lists one row per presentation — strength, package,
-        # device — so a single product appears dozens of times. A reader wants
-        # one row per product per pricing unit; the cheapest presentation is the
-        # one a price comparison is about anyway.
-        collapsed: dict[tuple, dict] = {}
-        for member in members:
-            k = (member["t"], member["u"])
-            best = collapsed.get(k)
-            if best is None or (member["p"] is not None
-                                and (best["p"] is None or member["p"] < best["p"])):
-                collapsed[k] = member
-        members = list(collapsed.values())
 
         members.sort(key=lambda m: (m["lt"] != "351(a)", m["p"] is None, m["p"] or 0.0))
         followons = [m for m in members if m["lt"].startswith("351(k)")]
@@ -171,7 +179,7 @@ def build_payload(conn) -> dict:
             # More than one follow-on means rule B5 applies between them: FDA
             # has made no interchangeability finding, however interchangeable
             # each is with the reference.
-            "b5": len(followons) > 1,
+            "b5": len({m["b"] for m in followons}) > 1,
             "sav": sorted(savings, key=lambda s: -s["sv"]),
             "mem": members,
         })
@@ -193,6 +201,8 @@ def build_payload(conn) -> dict:
     return {
         "meta": {
             "purple_book": "purplebook.csv",
+            "cost_disclaimer": NADAC_DISCLAIMER,
+            "rules": catalogue_payload(["A3", "B4", "B5"]),
             "generated": date.today().isoformat(),
             # Every figure here is NADAC. Stated for a caller, not a reader.
             "cost_basis": "acquisition_cost",
@@ -213,6 +223,12 @@ def build_payload(conn) -> dict:
 
 def export(out_path: Path | None = None, db_path: Path | None = None) -> Path:
     out = Path(out_path or OUT_PATH)
+    if out.resolve() == OUT_PATH.resolve():
+        if db_path:
+            raise ValueError("An isolated export needs an explicit output outside public/data.")
+        from refresh_extracts import refresh
+        refresh(offline=CACHE)
+        return OUT_PATH
     conn = sqlite3.connect(f"file:{db_path or DB_PATH}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     payload = build_payload(conn)
@@ -231,7 +247,7 @@ def main() -> Path:
     gz = len(gzip.compress(out.read_bytes(), 6))
     print(f"Wrote {out}")
     print(f"  families {cov['families']} · members {cov['members']} · "
-          f"with a saving {cov['with_acquisition_cost_saving']}")
+          f"with a verified reduction {cov['with_acquisition_cost_saving']}")
     print(f"  {out.stat().st_size / 1024:.0f} KB raw, {gz / 1024:.0f} KB gzipped")
     for group in payload["groups"]:
         for saving in group["sav"]:

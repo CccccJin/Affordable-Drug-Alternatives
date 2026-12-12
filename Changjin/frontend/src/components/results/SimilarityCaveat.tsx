@@ -26,10 +26,10 @@ export const SimilarityCaveat: React.FC = () => (
     <Typography variant="body2"><strong>Structural similarity does not establish substitutability.</strong></Typography>
     <Box component="details" sx={{ mt: 0.5 }}>
       <Box component="summary" sx={{ cursor: 'pointer', fontSize: '0.8rem' }}>Why this matters</Box>
-      <Typography variant="body2">These scores say nothing about whether one drug can be used in place of another. A salt of the same molecule scores 1.000 here and is still not an approved substitute.</Typography>
+      <Typography variant="body2">These scores say nothing about whether one drug can be used in place of another. For example, the same active ingredient can be sold in both immediate-release and delayed-release tablets.</Typography>
     </Box>
     <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-      For whether FDA rates two products interchangeable, see{' '}
+      For FDA product records, see{' '}
       <Link component={RouterLink} to="/alternatives">
         Therapeutic equivalence lookup
       </Link>

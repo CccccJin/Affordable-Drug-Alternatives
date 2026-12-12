@@ -14,23 +14,6 @@ import { PriceSpread } from './PriceSpread';
 import { withLoadedDescriptors } from '../../services/api/staticSearchApi';
 import type { Compound } from '../../types/api';
 
-/**
- * The summary row above the charts.
- *
- * It used to be four measures of structural similarity — the number the caveat
- * on this same page tells the reader not to act on — and one of those four was
- * not a measurement at all: "Structure Types" counted the distinct values of
- * `smiles.length > 30 ? 'complex' : 'simple'`, a set of at most two strings, so
- * it displayed 1 or 2 whatever the results were. SMILES length is a property of
- * how a structure was written down, not of the structure; the same molecule has
- * many valid SMILES of different lengths.
- *
- * Two of the four now answer the question the page exists to answer: how many
- * of these results a pharmacist could actually substitute, and how much the
- * cheapest such switch saves. Both come from FDA and CMS data already loaded
- * for the result cards, so no new request is made.
- */
-
 type Tone = 'primary' | 'success' | 'warning' | 'info';
 
 const SummaryCard: React.FC<{
@@ -67,11 +50,6 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   // Before the early return below: hooks may not be called conditionally.
   const summaries = useSubstitutabilitySummaries(compounds);
 
-  // Same query key and staleTime as the summaries hook, so React Query serves
-  // both from one fetch rather than pulling the 166 KB payload twice.
-  // The structural charts below plot molecular weight, which now arrives in a
-  // separate file. Asking for it here starts the fetch as soon as the tab is
-  // opened rather than when a chart first renders.
   const descriptors = useDescriptors();
   const chartCompounds = React.useMemo(() => descriptors.ready ? withLoadedDescriptors(compounds) : compounds, [compounds, descriptors.ready]);
 
@@ -81,22 +59,17 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     staleTime: Infinity,
   });
   const biologics = useQuery({ queryKey: biologicsQueryKey, queryFn: loadBiologics, staleTime: Infinity });
-  const evidenceReady = !!substitutability.data && !!biologics.data;
-  const evidenceError = substitutability.isError || biologics.isError;
   const substitutabilityData = substitutability.data;
   const spreadRows = React.useMemo(
     () => (substitutabilityData ? spreadRowsFor(substitutabilityData, compounds) : []),
     [substitutabilityData, compounds]
   );
 
-  const substitutable = compounds.filter(
-    c => summaries.get(c.chembl_id)?.tier === 'pharmacy'
-  ).length;
-
-  const savings = compounds
-    .map(c => summaries.get(c.chembl_id)?.savingPercent)
-    .filter((s): s is number => typeof s === 'number');
-  const bestSaving = savings.length ? Math.max(...savings) : null;
+  const entries = Array.from(summaries.values());
+  const sources = [
+    { name: 'Orange Book', request: substitutability },
+    { name: 'Purple Book', request: biologics },
+  ];
 
   if (compounds.length === 0) {
     return (
@@ -126,14 +99,6 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         Analytics Dashboard
       </Typography>
 
-      {/* Order matters more here than anything on this screen.
-          The two structural charts below are roughly 880px tall together, so
-          when they came first the whole substitutability half of this tab —
-          the cards, the price spread, every figure tied to an FDA rating —
-          began 200px past the fold. A visitor opening the tab saw only
-          structural similarity: the one number the caveat above tells them not
-          to act on. What the page is for now comes first, and the structural
-          analysis sits underneath as supporting detail. */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: '1fr 1fr 1fr 1fr' }, gap: 2 }}>
         <SummaryCard tone="primary" value={compounds.length} label="Total Compounds" />
         <SummaryCard
@@ -142,29 +107,30 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           label="High Structural Similarity (>0.8)"
         />
         <SummaryCard
-          tone="success"
-          value={evidenceReady ? substitutable : '—'}
-          label="A pharmacist can substitute"
+          tone="primary"
+          value={substitutability.data ? entries.filter(m => m.orange).length : '—'}
+          label="Orange Book name matches"
         />
         <SummaryCard
-          tone="warning"
-          // One decimal, like the result cards. Rounding to whole percent turned
-          // a 99.9% saving into "100%", which reads as free.
-          value={!evidenceReady || bestSaving === null ? '—' : `${bestSaving.toFixed(1)}%`}
-          label="Largest saving available"
+          tone="info"
+          value={biologics.data ? entries.filter(m => m.purple).length : '—'}
+          label="Purple Book name matches"
         />
       </Box>
-
-      {!evidenceReady && (evidenceError ? <Alert severity="warning" sx={{ mt: 2 }} action={<Button onClick={() => { void substitutability.refetch(); void biologics.refetch(); }}>Retry</Button>}>FDA/CMS data unavailable. Equivalence and savings are unknown.</Alert> : <Typography role="status" variant="body2" sx={{ mt: 2 }}>Loading FDA/CMS evidence…</Typography>)}
+      {sources.some(s => s.request.isLoading) && (
+        <Typography role="status" variant="body2" sx={{ mt: 2 }}>Loading FDA/CMS evidence…</Typography>
+      )}
+      {sources.map(({ name, request }) => request.isError && (
+        <Alert key={name} severity="warning" sx={{ mt: 2 }}
+          action={<Button onClick={() => void request.refetch()}>Retry {name}</Button>}>
+          {name} data unavailable. Match count unknown.
+        </Alert>
+      ))}
       <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block' }}>
-        US FDA/CMS records · NADAC pharmacy acquisition costs, not patient prices.
-        Savings compare products within matching FDA groups, not the query with its results.
-        Structural similarity is not substitutability.
+        Counts reflect result names found in each US index. Structural similarity is not substitutability.
+        Each cost distribution describes a single FDA group independently of your search molecule.
       </Typography>
 
-      {/* The evidence the two right-hand cards are drawn from. Absent when no
-          result reaches a group with two surveyed prices in one unit, which is
-          the common case — it renders nothing rather than an empty frame. */}
       <PriceSpread
         rows={spreadRows}
         nadacWeek={substitutabilityData?.meta.nadacWeek ?? ''}

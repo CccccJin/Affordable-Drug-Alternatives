@@ -134,26 +134,25 @@ describe('AnalyticsDashboard summary cards', () => {
     expect(screen.getByText('3')).toBeInTheDocument();
   });
 
-  it('counts only the results a pharmacist could substitute', async () => {
+  it('counts name matches separately without giving a substitution verdict', async () => {
     renderDashboard(COMPOUNDS);
-    const label = await screen.findByText('A pharmacist can substitute');
-    // One of the three is in the AB-rated fixture group. The label renders
-    // before the FDA payload arrives, so the count has to be awaited.
-    await waitFor(() => expect(label.parentElement).toHaveTextContent('1'));
+    const orange = screen.getByText('Orange Book name matches');
+    const purple = screen.getByText('Purple Book name matches');
+    await waitFor(() => expect(orange.parentElement).toHaveTextContent('1'));
+    await waitFor(() => expect(purple.parentElement).toHaveTextContent('0'));
+    expect(screen.queryByText(/a pharmacist can substitute|largest saving available/i)).toBeNull();
   });
 
-  it('shows the largest saving across the results', async () => {
+  it('shows the available count when a single source fails', async () => {
+    global.fetch = jest.fn(async (url: unknown) => String(url).includes('biologics')
+      ? { ok: false, status: 503 }
+      : { ok: true, json: async () => substitutabilityWire }
+    ) as unknown as typeof fetch;
     renderDashboard(COMPOUNDS);
-    const label = await screen.findByText('Largest saving available');
-    // The fixture's saving is 99.8%. Asserting the decimal pins the rounding:
-    // to whole percent this read "100%", i.e. free.
-    await waitFor(() => expect(label.parentElement).toHaveTextContent('99.8%'));
-  });
-
-  it('shows a dash rather than a zero when nothing is priced', async () => {
-    renderDashboard([compound('CHEMBL25', 'ASPIRIN', 0.9)]);
-    const label = await screen.findByText('Largest saving available');
-    await waitFor(() => expect(label.parentElement).toHaveTextContent('—'));
+    const orange = screen.getByText('Orange Book name matches');
+    await waitFor(() => expect(orange.parentElement).toHaveTextContent('1'));
+    expect(screen.getByText('Purple Book name matches').parentElement).toHaveTextContent('—');
+    expect(await screen.findByRole('button', { name: /retry purple book/i })).toBeInTheDocument();
   });
 
   it('no longer reports the fabricated "Structure Types" metric', async () => {
@@ -162,13 +161,7 @@ describe('AnalyticsDashboard summary cards', () => {
     expect(screen.queryByText('Structure Types')).not.toBeInTheDocument();
   });
 
-  it('puts substitutability above the structural charts', async () => {
-    /* Not cosmetics. The two structural charts run to roughly 880px together,
-       so with them first every FDA-derived figure on this tab started past the
-       fold: opening Analytics showed only structural similarity, which is the
-       number the caveat tells the reader not to act on. Asserting on document
-       order is the only way to hold this — jsdom has no layout, so a height
-       assertion would pass no matter where the sections sit. */
+  it('puts source coverage above the structural charts', async () => {
     renderDashboard(COMPOUNDS);
     const cards = await screen.findByText('Total Compounds');
     const structural = await screen.findByText('Structural analysis');
@@ -187,6 +180,6 @@ describe('AnalyticsDashboard summary cards', () => {
 it('does not present missing evidence as zero while the FDA request is pending', () => {
   global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
   renderDashboard([compound('CHEMBL1487', 'ATORVASTATIN', 1)]);
-  expect(screen.getByText('A pharmacist can substitute').parentElement).toHaveTextContent('—');
+  expect(screen.getByText('Orange Book name matches').parentElement).toHaveTextContent('—');
   expect(screen.getByRole('status')).toHaveTextContent('Loading FDA/CMS evidence');
 });

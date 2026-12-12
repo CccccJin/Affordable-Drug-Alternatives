@@ -6,11 +6,6 @@ import { SPARSE_BELOW, formatUnitAmount, stackOffsets } from './spreadData';
 /**
  * Every surveyed price in an FDA equivalence group, on one shared log axis.
  *
- * The rest of this tab summarises. This shows the evidence the summary is drawn
- * from: if the card above says a pharmacist can substitute and save 99.8%, this
- * is the row of dots that figure came out of, and the reader can see for
- * themselves how many products it rests on.
- *
  * Encodings, and why each channel was chosen:
  *
  * - **Position** carries price, on log₁₀, because the range runs from $0.01 to
@@ -156,7 +151,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
         NADAC cost spread inside each equivalence group
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5, maxWidth: '68ch' }}>
-        Each dot is a surveyed product. Rows group FDA-rated equivalents by strength and pricing unit. Shared logarithmic scale · US dollars per unit.
+        Each row shows the lowest verified NADAC per product for one full TE code, strength, form, route and pricing unit. The horizontal scale is logarithmic.
       </Typography>
 
       {/* The widest spread, drawn at a size nothing else gets. One protagonist
@@ -177,7 +172,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
           </Typography>
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-          {specimen.strength}, {specimen.dosageForm.toLowerCase()}, {specimen.n} products
+          {specimen.strength}, {specimen.dosageForm.toLowerCase()}, {specimen.route} · {specimen.code} · {specimen.n} products
           surveyed{specimen.sparse ? ', a small sample' : ''}
         </Typography>
 
@@ -189,16 +184,16 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
         )}
 
         <Typography variant="body2" sx={{ mt: 1.5, maxWidth: '62ch' }}>
-          The cheapest equivalent costs{' '}
+          The lowest surveyed NADAC is{' '}
           <Box component="strong">{formatUnitAmount(specimen.lowest)}</Box> per {specimen.unit}.
           {specimen.brandName
-            ? <> {specimen.brandName} costs{' '}
+            ? <> {specimen.brandName} has a NADAC of{' '}
                 <Box component="strong" sx={{ color: BRAND_MARK }}>
                   {formatUnitAmount(specimen.brandAcquisitionCost as number)}
                 </Box>.</>
-            : <> The dearest is{' '}
-                <Box component="strong">{formatUnitAmount(specimen.highest)}</Box>; no product
-                in this group is classified as a brand in the NADAC extract.</>}
+            : <> The highest is{' '}
+                <Box component="strong">{formatUnitAmount(specimen.highest)}</Box>. No priced product
+                in this row is classified as a brand in the NADAC extract.</>}
           {specimen.sparse
             ? ` Only ${specimen.n} products carry a surveyed price, so read this as an indication rather than a rate.`
             : ''}
@@ -221,7 +216,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
                   {row.ingredient.toLowerCase()}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {row.strength} · {row.dosageForm.toLowerCase()} · per {row.unit} · n={row.n}{row.sparse ? ', sparse' : ''}
+                  {row.strength} · {row.dosageForm.toLowerCase()} · {row.route} · {row.code} · per {row.unit} · n={row.n}{row.sparse ? ', sparse' : ''}
                 </Typography>
               </Box>
               <Plot row={row} width={width} height={40} r={2.6} />

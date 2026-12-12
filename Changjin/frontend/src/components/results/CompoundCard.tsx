@@ -21,6 +21,7 @@ import {
 } from '@mui/icons-material';
 import type { Compound } from '../../types/api';
 import { formatSimilarity } from '../../services/utils/formatting';
+import { toggleFavorite, useFavorites } from '../../hooks/useFavorites';
 import { SubstitutabilityBadge } from './SubstitutabilityBadge';
 import type { SubstitutabilitySummary } from '../../hooks/useSubstitutabilitySummaries';
 import { MoleculeViewer } from '../molecules/MoleculeViewer';
@@ -28,7 +29,7 @@ import { monoStack } from '../../styles/theme';
 
 interface CompoundCardProps {
   compound: Compound;
-  /** Substitutability verdict, when the FDA exports hold one for this compound. */
+  /** Link to a product lookup for this compound name. */
   substitutability?: SubstitutabilitySummary;
   onViewDetails?: (compound: Compound) => void;
   /** Export just this compound. Without it the button is not rendered. */
@@ -63,14 +64,14 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
 }) => {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
-  const [isFavorite, setIsFavorite] = useState(false);
+  const isFavorite = useFavorites().includes(compound.chembl_id);
 
   const handleExpandClick = () => {
     setExpanded(!expanded);
   };
 
   const handleFavoriteClick = () => {
-    setIsFavorite(!isFavorite);
+    toggleFavorite(compound.chembl_id);
   };
 
   const similarityColor = React.useMemo(() => {
@@ -160,6 +161,7 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
             </Tooltip>
             <IconButton
               size="small"
+              aria-pressed={isFavorite}
               aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
               onClick={(e) => {
                 e.stopPropagation();
@@ -229,9 +231,6 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
           {compound.smiles}
         </Typography>
 
-        {/* The actionable answer, above the fold of the card. Absent when the
-            FDA exports hold nothing for this compound — which is nine cards in
-            ten, so a "no data" badge would be noise rather than information. */}
         {substitutability && <SubstitutabilityBadge summary={substitutability} />}
 
         {/* Expandable Properties */}

@@ -79,15 +79,11 @@ export const ResearchResults: React.FC = () => {
         </Box>
 
         <Typography id="research-results-heading" variant="h2" component="h2" sx={{ mb: 1.5 }}>
-          Affordable alternatives, proven
+          Historical research cases
         </Typography>
         <Typography variant="subtitle1" sx={{ color: 'text.secondary', fontWeight: 400 }}>
-          A comparative analysis of originator drugs and their lower-cost
-          equivalents across {' '}
-          <Box component="span" sx={{ color: 'text.primary', fontWeight: 600 }}>
-            {HEADLINE.areas} therapeutic areas
-          </Box>
-          {' '}— showing the same active ingredient can cost a fraction of the price.
+          The {HEADLINE.areas} original case studies use different regions, methods and time periods.
+          These estimates cannot establish FDA equivalence, NADAC differences or individual treatment costs.
         </Typography>
       </Box>
 

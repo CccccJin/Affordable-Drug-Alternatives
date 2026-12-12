@@ -267,3 +267,123 @@ def test_ab_equivalence_ground_truth_rules():
     # A non-AB rating never yields ground-truth equivalence.
     assert not is_ab_equivalent(row(te_code="BX"), row(te_code="BX"))
     assert not is_ab_equivalent(row(te_code=""), row(te_code=""))
+    assert not is_ab_equivalent(row(te_code="AB?"), row(te_code="AB?"))
+    assert not is_ab_equivalent(row(strength="5MG;10MG"), row(strength="5MG 10MG"))
+
+
+@pytest.mark.parametrize("rx,ob,expected", [
+    ("Tablet for Oral Suspension", "TABLET, FOR SUSPENSION", True),
+    ("Tablet for Oral Suspension", "TABLET", False),
+    ("Oral Tablet", "TABLET, FOR SUSPENSION", False),
+])
+def test_transformation_is_part_of_the_dose_form(rx, ob, expected):
+    from subst_data.grade import dose_form_compatible
+    assert dose_form_compatible((rx,), ob) is expected
+
+
+@needs_evalset
+@pytest.mark.parametrize("rxcui,form,strength", [
+    ("1310147", "TABLET, FOR SUSPENSION", "5MG"),
+    ("1790128", "INJECTABLE, LIPOSOMAL", "50MG/25ML (2MG/ML)"),
+    ("208437", "TABLET", "500MG"),
+    ("724154", "TABLET, DELAYED RELEASE", "500MG"),
+])
+def test_rxnorm_concept_pins_form_and_stated_fill_volume(rxcui, form, strength):
+    from subst_data.grade import Adjudicator
+    adj = Adjudicator(offline=True)
+    _, rows = adj.a_grade_group(rxcui)
+    assert rows
+    assert {(r["dosage_form"], r["strength"]) for r in rows} == {(form, strength)}
+
+
+def test_evaluation_keeps_distinct_products_and_never_substitutes_a_missing_strength():
+    from evaluate import Evaluator
+
+    def product(app, no, name, form):
+        return dict(appl_no=app, ingredient_key="X", strength="5MG", strength_key="5MG",
+                    product_no=no, dosage_form=form, trade_name=name, route="ORAL", te_code="AB")
+
+    a = product("NDA1", "001", "ONE", "TABLET")
+    b = product("NDA1", "002", "ONE DR", "TABLET, DELAYED RELEASE")
+    c = product("ANDA2", "001", "GENERIC", "TABLET")
+    ev = Evaluator.__new__(Evaluator)
+    ev.by_appl = {"NDA1": [b, a], "ANDA2": [c]}
+    p = dict(stratum="positive", appl_a="NDA1", appl_b="ANDA2", strength_a="5MG",
+             strength_b="5MG", ingredient_a="X", ingredient_b="X", note="ONE vs GENERIC")
+    ev.pairs = [p, dict(p, strength_a="99MG"), dict(p, product_a="003"),
+                dict(p, product_a="001", note="")]
+    class Retrieval:
+        def tie_group_size(self, key):
+            return 3
+
+        def candidates(self, query, k):
+            return [(c, 1)]
+    ev.retr = Retrieval()
+    metrics = ev.layer1()
+    assert metrics["queries"] == 2
+    assert metrics["recall_any"][10] == 1
+
+
+@pytest.mark.parametrize("rx,ob,expected", [
+    ("10 ML X 20 MG/ML Injection", "EQ 200MG IRON/10ML (EQ 20MG IRON/ML)", True),
+    ("10 ML X 20 MG/ML Injection", "EQ 100MG IRON/5ML (EQ 20MG IRON/ML)", False),
+    ("10 ML X 20 MG/ML Injection", "100MG/10ML (10MG/ML)", False),
+    ("10 ML X 20 MG/ML Injection", "20MG/ML", True),
+    ("10 ML X 20 MG/ML Injection", "20MG", False),
+])
+def test_explicit_fill_and_concentration(rx, ob, expected):
+    from subst_data.grade import matches_fill_volume
+    assert matches_fill_volume(rx, ob) is expected
+
+
+def test_new_eval_labels_respect_the_fill_of_each_concept(tmp_path, monkeypatch):
+    import sqlite3
+    from subst_data import build_db, rxnav
+
+    class Rx:
+        def _get(self, path, **params):
+            if path.endswith("properties.json"):
+                volume = {"1": 10, "2": 25, "3": None}[path.split("/")[1]]
+                return {"properties": {"name": f"{volume} ML X 2 MG/ML Injection"}} if volume else {}
+            assert params["tty"] == "SCDC"
+            return {"relatedGroup": {"conceptGroup": [
+                {"tty": "SCDC", "conceptProperties": [{"name": "X 2 MG/ML"}]}]}}
+
+    db = tmp_path / "labels.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA)
+        conn.execute("INSERT INTO ndc_product (ndc9,active_ingredients) VALUES ('1',?)",
+                     (json.dumps([{"strength": "2 mg/ml"}]),))
+        for cui in ("1", "2", "3"):
+            conn.execute("INSERT INTO map_rxcui_appl VALUES (?, '1', 'NDA1', 'N', 1, 0)", (cui,))
+    monkeypatch.setattr(rxnav, "get_backend", Rx)
+    builder = ES.Builder(db)
+    assert builder.rxcuis("NDA1", "20MG/10ML (2MG/ML)") == ["1"]
+    assert builder.rxcuis("NDA1", "50MG/25ML (2MG/ML)") == ["2"]
+
+
+def test_evaluation_keeps_a_query_conflict_in_the_denominator_but_withholds_the_candidate():
+    import sqlite3
+    from evaluate import Evaluator
+
+    record = dict(appl_no="NDA111111", product_no="001", ingredient_key="X",
+                  dosage_form="SOLUTION", route="ORAL", strength="20MG/10ML", strength_key="20MG/10ML",
+                  trade_name="ONE", te_code="AB")
+
+    class Adjudicator:
+        conn = sqlite3.connect(":memory:")
+
+        def a_grade_group(self, cui):
+            other = dict(record, product_no="002", strength="50MG/25ML", strength_key="50MG/25ML")
+            return None, [other, dict(other, appl_no="ANDA222222")]
+
+    ev = Evaluator.__new__(Evaluator)
+    ev.adj = Adjudicator()
+    ev.by_appl = {"NDA111111": [record]}
+    ev.pairs = [dict(stratum="positive", appl_a="NDA111111", product_a="001",
+                     ingredient_a="X", strength_a="20MG/10ML", rxcui_a="1")]
+    outcome = ev.end_to_end(progress=False)
+    assert outcome["queries"] == 1 and outcome["top1_correct"] == 0
+    assert outcome["examples"][0]["top1"] is None
+    assert outcome["query_conflicts"] == 1 and outcome["no_recommendation"] == 1
+    ev.adj.conn.close()

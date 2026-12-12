@@ -32,7 +32,7 @@ export const ClinicalDisclaimer: React.FC<{ generated?: string }> = ({ generated
       state law permits it — is a decision for a licensed pharmacist or prescriber.
     </Typography>
     <Typography variant="caption" color="text.secondary">
-      Ratings and prices shown here are a point-in-time extract of published FDA and
+      Ratings and pharmacy acquisition costs come from dated extracts of FDA and
       CMS data. The FDA Orange Book and Purple Book are the authoritative sources; the
       application number listed for every product lets you check any claim on this
       page against them directly.

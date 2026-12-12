@@ -1,3 +1,5 @@
+import { releaseInfo, type WireRelease } from './release.ts';
+import { switchPair } from '../../components/substitutability/groups.ts';
 import type {
   EquivalenceGroup,
   PricedMember,
@@ -20,14 +22,16 @@ import type {
 // Short keys are an payload optimisation and must not leak past this module.
 interface WireMember {
   a: string; t: string; m: string; te: string;
+  no?: string; ndc?: string | null; date?: string | null;
   b: 0 | 1; p: number | null; u: string | null;
 }
 interface WireGroup {
+  code?: string; rule?: string;
   i: string; df: string; r: string; s: string;
   n: number; sv: number | null; su: string | null; mem: WireMember[];
 }
 interface WirePayload {
-  meta: {
+  meta: WireRelease & {
     orange_book: string; nadac_week: string; openfda_ndc: string;
     generated: string; cost_disclaimer: string; cost_basis: string;
     coverage: {
@@ -41,6 +45,9 @@ interface WirePayload {
 
 const expandMember = (m: WireMember): PricedMember => ({
   applicationNumber: m.a,
+  productNumber: m.no,
+  ndc: m.ndc,
+  effectiveDate: m.date,
   tradeName: m.t,
   applicant: m.m,
   teCode: m.te,
@@ -50,6 +57,8 @@ const expandMember = (m: WireMember): PricedMember => ({
 });
 
 const expandGroup = (g: WireGroup): EquivalenceGroup => ({
+  sharedCode: g.code,
+  rule: g.rule,
   ingredient: g.i,
   dosageForm: g.df,
   route: g.r,
@@ -61,11 +70,11 @@ const expandGroup = (g: WireGroup): EquivalenceGroup => ({
 });
 
 const expandMeta = (m: WirePayload['meta']): SubstitutabilityMeta => ({
+  ...releaseInfo(m),
   orangeBook: m.orange_book,
   nadacWeek: m.nadac_week,
   openFdaNdc: m.openfda_ndc,
   generated: m.generated,
-  costDisclaimer: m.cost_disclaimer,
   costBasis: m.cost_basis,
   coverage: {
     groups: m.coverage.groups,
@@ -90,7 +99,7 @@ export const loadSubstitutability = async (): Promise<SubstitutabilityData> => {
   if (inFlight) return inFlight;
 
   inFlight = (async () => {
-    const response = await fetch(dataUrl());
+    const response = await fetch(dataUrl(), { cache: 'no-cache' });
     if (!response.ok) {
       throw new Error(`Could not load substitutability data (${response.status})`);
     }
@@ -119,20 +128,44 @@ export const __resetSubstitutabilityCache = (): void => {
 const indexKey = (name: string): string =>
   name.trim().toUpperCase().replace(/\s+/g, ' ');
 
-/**
- * Orange Book ingredient names carry the salt ("ATORVASTATIN CALCIUM") while a
- * ChEMBL preferred name usually does not ("ATORVASTATIN"). The export indexes
- * both spellings plus every member's trade name ("LIPITOR"), so an exact lookup
- * on the upper-cased name finds any of the three.
- */
+const milligrams = (mass: string) => {
+  const match = /^(\d+(?:\.\d+)?)\s*(MCG|UG|MG|G)$/.exec(mass);
+  if (!match) return null;
+  const factor = match[2] === 'G' ? 1000 : match[2] === 'MG' ? 1 : 0.001;
+  return Number((Number(match[1]) * factor).toPrecision(12));
+};
+
+/** Match whole names first, then an explicit single mass. Never drop an unknown suffix. */
 export const lookupGroups = (
   data: SubstitutabilityData,
   prefName: string | null | undefined,
 ): EquivalenceGroup[] => {
   if (!prefName) return [];
-  const indices = data.nameIndex[indexKey(prefName)];
-  if (!indices) return [];
-  return indices.map(i => data.groups[i]).filter(Boolean);
+  let name = indexKey(prefName);
+  let amount: number | null = null;
+  if (!Array.isArray(data.nameIndex[name])) {
+    const parts = /^(.+?)\s+(\d+(?:\.\d+)?\s*(?:MCG|UG|MG|G))$/.exec(name);
+    if (!parts) return [];
+    name = parts[1];
+    amount = milligrams(parts[2]);
+    if (!amount || !Number.isFinite(amount)) return [];
+  }
+  const indices = data.nameIndex[name];
+  if (!Array.isArray(indices)) return [];
+  return indices.map(i => data.groups[i]).filter(Boolean)
+    .filter(group => amount === null || amount === milligrams(
+      group.strength.split('**')[0].trim().replace(/^EQ\s+/, '').replace(/\s+BASE$/, ''),
+    ))
+    .map(group => {
+      if (group.savingPercent === null) return group;
+      const pair = switchPair(group);
+      const specific = name !== indexKey(group.ingredient)
+        && group.members.some(m => indexKey(m.tradeName) === name);
+      if (!pair || (specific && indexKey(pair.brand.tradeName) !== name)) {
+        return { ...group, savingPercent: null, savingPricingUnit: null };
+      }
+      return group;
+    });
 };
 
 /**
@@ -178,7 +211,7 @@ export const topSavings = (
 ): EquivalenceGroup[] => {
   const best = new Map<string, EquivalenceGroup>();
   for (const group of data.groups) {
-    if (group.savingPercent === null) continue;
+    if (group.savingPercent === null || group.savingPercent <= 0 || !switchPair(group)) continue;
     const seen = best.get(group.ingredient);
     if (!seen || group.savingPercent > seen.savingPercent!) {
       best.set(group.ingredient, group);

@@ -1,40 +1,33 @@
 # Biologic Sanity Check — Purple Book
 
-Generated 2026-09-06 by `python price_compare.py biologic-sanity`.
+Generated 2026-12-12 by `python price_compare.py biologic-sanity`.
 
-> **This is not the stratified evaluation the Orange Book path has, and does not stand in for one.** Interchangeability is not a hidden concept to predict: FDA states it in the Purple Book and this module reads it, so there is no held-out label to score against. What is checked here is the plumbing — that every exported grade matches `grade.py`, that rule B5 is flagged wherever it applies, and that no saving compares prices across pricing units.
+Each BLA and product number is checked against the original FDA licence, named reference, and presentation. Each quoted package must also match NADAC, its unit, effective date, and both sides of the calculation.
 
-> **NADAC is what pharmacies pay to acquire a drug. It is not a copay, not a cash price, and not a reimbursement rate.**
+> **NADAC estimates what pharmacies pay to acquire a drug, based on a CMS invoice survey. It is NOT the patient's out-of-pocket cost, not a copay, not a cash price, and not a reimbursement rate.**
 
 ## Automated checks
 
-- families exported: **20**
-- products: **128**
-- families with a computable switch: **7**
-- disagreements with `grade.py`: **0**
+- families exported: **22**
+- products: **293**
+- families with a computable switch: **2**
+- disagreements with source records: **0**
 
-Every exported grade agrees with `grade.py`, every B5 family is flagged, and every saving compares one pricing unit.
+No disagreements found in the fields checked.
 
-## Priced switches
+## Matched presentations
 
-Each row is the dearest reference product against the cheapest follow-on in the same pricing unit. `Grade` is the *cheapest follow-on's* relationship to the reference — never to the other follow-ons.
+Each rule applies only to the named reference and follow-on.
 
-| Molecule | Reference | NADAC $/unit | Cheapest follow-on | NADAC $/unit | Unit | Saving | Grade | B5 applies |
-|---|---|---:|---|---:|---|---:|:-:|:-:|
-| USTEKINUMAB | Stelara | 29,792.79 | Yesintek | 2,855.57 | ML | 90.4% | A | yes |
-| INSULIN GLARGINE | Toujeo | 27.01 | Semglee | 2.90 | ML | 89.3% | A | yes |
-| ADALIMUMAB | Humira | 3,366.12 | Simlandi | 478.65 | EA | 85.8% | A | yes |
-| DENOSUMAB | Prolia | 1,863.72 | Bildyos | 812.84 | ML | 56.4% | A | yes |
-| TOCILIZUMAB | Actemra | 1,279.06 | Tyenne | 821.00 | ML | 35.8% | B | yes |
-| EPOETIN ALFA | Epogen/Procrit | 32.27 | Retacrit | 22.52 | ML | 30.2% | B | no |
-| INSULIN ASPART | Novolog | 6.94 | Merilog | 6.82 | ML | 1.7% | B | yes |
+| Molecule | Reference | NADAC $/unit | Follow-on | NADAC $/unit | Unit | Strength | Device | Reduction | Rule | B5 applies |
+|---|---|---:|---|---:|---|---|---|---:|:-:|:-:|
+| USTEKINUMAB | Stelara | 29,792.79 | Yesintek | 2,903.40 | ML | 90MG/ML | Pre-Filled Syringe | 90.3% | A3 | yes |
+| DENOSUMAB | Prolia | 1,863.33 | Bildyos | 812.73 | ML | 60MG/ML | Pre-Filled Syringe | 56.4% | A3 | yes |
 
 ## What 'B5 applies' means
 
-The family holds more than one 351(k) follow-on. Each is rated against the reference product and against nothing else, so two follow-ons are **not** interchangeable with one another — however interchangeable each is with the reference. `grade.py` returns grade B, rule B5, for any such pair, and the frontend states it beneath the member table.
+B5 applies to distinct follow-on licences of one reference. FDA has made no interchangeability finding between the follow-ons.
 
-## What this does not establish
+## Limits
 
-1. **No held-out evaluation.** Every grade is read from the Purple Book, not predicted, so agreement with `grade.py` measures the identifier chain and nothing about clinical equivalence.
-2. **Prices are sparse.** CMS surveys retail pharmacy acquisition cost and most biologics are clinician-administered, so only a handful of families have a price on both sides.
-3. **Single point in time.** The Purple Book and NADAC both move; the generation date above identifies the extract these figures came from.
+This checks source consistency. It does not measure clinical outcomes. NADAC covers a subset of packages. Missing amounts and ambiguous package links are omitted from differences.

@@ -7,21 +7,14 @@ import type { Compound, SubstitutabilityResult } from '../types/api';
 
 export const substitutabilityQueryKey = ['substitutability'] as const;
 
-/**
- * Reasons a compound has no FDA equivalence data. Only 1,020 of the 5,000 demo
- * compounds match an Orange Book ingredient, so this is the common case rather
- * than an edge case, and the UI states it rather than rendering an empty panel.
- */
 const noCoverageReason = (compound: Compound): string => {
   if (!compound.pref_name) {
     return 'This compound has no preferred name, so it cannot be matched to an FDA drug listing.';
   }
   return (
-    `No FDA therapeutic-equivalence data for ${compound.pref_name}. It is not listed ` +
-    'in the Orange Book — most often because it is a research compound rather than an ' +
-    'approved drug, because it is a biologic (those are licensed through the Purple ' +
-    'Book instead), or because it has no generic competition and so carries no ' +
-    'equivalence rating.'
+    `No match in the loaded Orange Book index for ${compound.pref_name}. ` +
+    'Try a different spelling or look up a biologic in the Purple Book. ' +
+    'An index miss does not establish the FDA status of a product.'
   );
 };
 

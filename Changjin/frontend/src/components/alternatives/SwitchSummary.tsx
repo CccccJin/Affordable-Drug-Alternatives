@@ -19,6 +19,8 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
   // No priced brand, or no priced generic: there is no switch to summarise, and
   // the group card below still shows what FDA rates equivalent.
   if (!pair) return null;
+  const percent = group.savingPercent!;
+  const tone = percent > 0 ? theme.palette.success : theme.palette.primary;
 
   const side = (label: string, name: string, price: number | null, unit: string | null) => (
     <Box sx={{ minWidth: 0, flex: '1 1 240px' }}>
@@ -47,8 +49,8 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
       sx={{
         p: 2.5,
         mb: 2,
-        borderColor: alpha(theme.palette.success.main, 0.4),
-        backgroundColor: alpha(theme.palette.success.main, 0.04),
+        borderColor: alpha(tone.main, 0.4),
+        backgroundColor: alpha(tone.main, 0.04),
       }}
     >
       <Box
@@ -61,10 +63,10 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
       >
         {side('Brand', pair.brand.tradeName, pair.brand.acquisitionCost, pair.brand.pricingUnit)}
 
-        <ArrowForwardIcon sx={{ color: 'success.main', flexShrink: 0 }} />
+        <ArrowForwardIcon sx={{ color: tone.main, flexShrink: 0 }} />
 
         {side(
-          'Lowest-cost rated equivalent',
+          'Lowest verified generic NADAC',
           pair.generic.tradeName,
           pair.generic.acquisitionCost,
           pair.generic.pricingUnit
@@ -73,12 +75,13 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
         <Box sx={{ flexShrink: 0, textAlign: 'right', minWidth: 120 }}>
           <Typography
             variant="h4"
-            sx={{ fontWeight: 700, color: 'success.dark', lineHeight: 1 }}
+            sx={{ fontWeight: 700, color: tone.dark, lineHeight: 1 }}
           >
-            {group.savingPercent!.toFixed(1)}%
+            {Math.abs(percent).toFixed(1)}%
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            lower published acquisition cost
+            {percent === 0 ? 'same published acquisition cost'
+              : percent > 0 ? 'lower published acquisition cost' : 'higher published acquisition cost'}
           </Typography>
         </Box>
       </Box>

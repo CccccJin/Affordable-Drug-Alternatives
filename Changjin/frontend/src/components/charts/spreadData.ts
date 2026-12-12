@@ -3,34 +3,10 @@ import type {
   EquivalenceGroup,
   SubstitutabilityData,
 } from '../../types/api';
+import { groupCode, groupKey } from '../substitutability/groups';
 import { lookupGroups } from '../../services/api/substitutabilityApi';
 
-/**
- * Turning FDA equivalence groups into one row per drawable price spread.
- *
- * The summary row above answers "can this be substituted, and what is the best
- * saving". It cannot answer "what does the price distribution inside a group
- * actually look like", and that is the question this feeds: every surveyed
- * product plotted on one shared logarithmic axis, so the claim is visible as
- * evidence rather than asserted as a percentage.
- *
- * Two rules decide what is drawable, and both matter:
- *
- * 1. **One pricing unit per row.** NADAC prices a tablet per EA and a solution
- *    per ML. Plotting both on one axis would compare quantities that are not
- *    comparable — the same mistake `subst_data/biologic_sanity.py` exists to
- *    catch on the Python side. Each group is reduced to the single unit that
- *    carries the most surveyed products.
- * 2. **A real spread.** If every surveyed product in a group reports the same
- *    NADAC price — which happens, because several Orange Book applications can
- *    map to one surveyed NDC — there is nothing to plot and the row is dropped
- *    rather than drawn as a dot with a ratio of 1.
- *
- * Of the 2,381 exported groups, 1,679 clear rule 1 and 567 clear rule 2. Just
- * under half of those hold fewer than five products, so `sparse` is not an edge
- * case to note in passing: it is the common condition and the view marks it.
- */
-
+/** One row represents one exact FDA subgroup and one NADAC pricing unit. */
 /** Below this many surveyed products, a spread is an anecdote, not a rate. */
 export const SPARSE_BELOW = 5;
 
@@ -39,6 +15,8 @@ export interface SpreadRow {
   ingredient: string;
   strength: string;
   dosageForm: string;
+  code: string;
+  route: string;
   /** Every surveyed price in the chosen unit, ascending. */
   prices: number[];
   /** The dearest brand-classified product, or null if none is surveyed. */
@@ -73,11 +51,13 @@ const dominantUnit = (group: EquivalenceGroup): string | null => {
 };
 
 export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
+  const code = groupCode(group);
+  if (!code) return null;
   const unit = dominantUnit(group);
   if (!unit) return null;
 
   const priced = group.members.filter(
-    m => m.acquisitionCost != null && m.pricingUnit === unit
+    m => m.acquisitionCost != null && m.acquisitionCost > 0 && m.pricingUnit === unit
   );
   if (priced.length < 2) return null;
 
@@ -95,7 +75,9 @@ export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
     : null;
 
   return {
-    key: `${group.ingredient}|${group.dosageForm}|${group.strength}|${unit}`,
+    key: [groupKey(group), code, unit].join('|'),
+    route: group.route,
+    code,
     ingredient: group.ingredient,
     strength: group.strength,
     dosageForm: group.dosageForm,

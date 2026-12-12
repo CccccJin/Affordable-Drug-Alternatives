@@ -30,24 +30,25 @@ def _get(url: str, timeout: int = 600) -> bytes:
         return resp.read()
 
 
-def fetch_orange_book(force: bool = False) -> Path:
+def fetch_orange_book(force: bool = False, root: Path = CACHE) -> Path:
     """FDA Orange Book: products.txt, patent.txt, exclusivity.txt."""
-    out = CACHE / "orangebook"
+    out = root / "orangebook"
     out.mkdir(parents=True, exist_ok=True)
     if (out / "products.txt").exists() and not force:
         print(f"  Orange Book: cached ({out})")
         return out
     print("  Orange Book: downloading ...")
     blob = _get(ORANGE_BOOK_URL)
+    (out / "EOBZIP.zip").write_bytes(blob)
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         zf.extractall(out)
     print(f"  Orange Book: extracted to {out}")
     return out
 
 
-def fetch_openfda_ndc(force: bool = False) -> Path:
+def fetch_openfda_ndc(force: bool = False, root: Path = CACHE) -> Path:
     """openFDA NDC Directory: the RXCUI <-> application-number bridge."""
-    out = CACHE / "openfda"
+    out = root / "openfda"
     out.mkdir(parents=True, exist_ok=True)
     target = out / "drug-ndc-0001-of-0001.json"
     if target.exists() and not force:
@@ -61,13 +62,13 @@ def fetch_openfda_ndc(force: bool = False) -> Path:
     return target
 
 
-def fetch_purple_book(force: bool = False) -> Path | None:
+def fetch_purple_book(force: bool = False, root: Path = CACHE) -> Path | None:
     """FDA Purple Book: licensed biologics, biosimilars and interchangeables.
 
     The download page lists one CSV per month; each is a *cumulative* extract,
     so the newest one is taken.
     """
-    out = CACHE / "purplebook"
+    out = root / "purplebook"
     out.mkdir(parents=True, exist_ok=True)
     target = out / "purplebook.csv"
     if target.exists() and not force:

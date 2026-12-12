@@ -58,11 +58,9 @@ def atc_pkl(tmp_path):
 def priced_db(tmp_path):
     path = tmp_path / "substitutability.sqlite"
     conn = sqlite3.connect(path)
-    conn.executescript(
-        "CREATE TABLE ob_product (appl_no TEXT, ingredient TEXT);"
-        "CREATE TABLE ndc_product (ndc9 TEXT, appl_no TEXT);"
-        "CREATE TABLE nadac_acquisition_cost (ndc9 TEXT, acquisition_cost REAL, pricing_unit TEXT);"
-    )
+    from subst_data import build_db, nadac
+    conn.executescript(build_db.SCHEMA + nadac.SCHEMA)
+    conn.execute("INSERT INTO build_stat VALUES ('nadac','as_of',0,NULL,'2026-10-01')")
     rows = [
         ("ANDA1", "ATORVASTATIN CALCIUM", "N1", 0.03704, "EA"),
         ("ANDA2", "ATORVASTATIN CALCIUM", "N2", 19.11383, "EA"),
@@ -71,9 +69,18 @@ def priced_db(tmp_path):
         ("ANDA4", "ROSUVASTATIN CALCIUM", "N4", 880.0, "ML"),
     ]
     for appl, ing, ndc, price, unit in rows:
-        conn.execute("INSERT INTO ob_product VALUES (?,?)", (appl, ing))
-        conn.execute("INSERT INTO ndc_product VALUES (?,?)", (ndc, appl))
-        conn.execute("INSERT INTO nadac_acquisition_cost VALUES (?,?,?)", (ndc, price, unit))
+        form = "TABLET" if unit == "EA" else "SOLUTION"
+        strength = "40MG" if unit == "EA" else "40MG/ML"
+        conn.execute("INSERT INTO ob_product (appl_no,product_no,trade_name,ingredient,dosage_form,"
+                     "route,strength,mkt_type) VALUES (?, '001', ?, ?, ?, 'ORAL', ?, 'RX')",
+                     (appl, ing, ing, form, strength))
+        conn.execute("INSERT INTO ndc_product (ndc9,appl_no,brand_name,route,dosage_form,"
+                     "active_ingredients) VALUES (?, ?, ?, 'ORAL', ?, ?)",
+                     (ndc, appl, ing, form, '[{"name":"' + ing + '","strength":"' + strength + '"}]'))
+        conn.execute("INSERT INTO ndc_package VALUES (?,?,'2000-01-01','9999-12-31')", (ndc + "01", ndc))
+        conn.execute("INSERT INTO nadac_acquisition_cost (ndc9,ndc11,classification,effective_date,"
+                     "acquisition_cost,pricing_unit) VALUES (?, ?, 'G', '2026-10-01', ?, ?)",
+                     (ndc, ndc + "01", price, unit))
     conn.commit()
     conn.close()
     return path
@@ -120,6 +127,13 @@ class TestPrices:
         assert atorva["lo"] == pytest.approx(0.03704)
         assert atorva["hi"] == pytest.approx(19.11383)
         assert atorva["u"] == "EA" and atorva["n"] == 2
+
+    def test_excludes_unmatched_strengths_from_the_range(self, atc_pkl, priced_db):
+        with sqlite3.connect(priced_db) as conn:
+            conn.execute("UPDATE ndc_product SET active_ingredients='[]' WHERE ndc9='N2'")
+        group = next(g for g in build(atc_pkl, priced_db)["groups"] if g["c"] == "C10AA")
+        member = next(m for m in group["mem"] if m["i"] == "ATORVASTATIN CALCIUM")
+        assert member["n"] == 1 and member["hi"] == 0.03704
 
     def test_never_pools_two_pricing_units(self, atc_pkl, priced_db):
         payload = build(atc_pkl, priced_db)

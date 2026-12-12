@@ -24,11 +24,9 @@ describe('SimilarityCaveat', () => {
   });
 
   it('names the counterexample that makes the point concrete', () => {
-    // A salt of the same molecule is Tanimoto 1.0 and not an approved
-    // substitute — the hardest-negative class in EVALUATION_REPORT.md.
     renderCaveat();
     expect(
-      screen.getByText(/salt of the same molecule scores\s+1\.000 here and is still not an approved substitute/i)
+      screen.getByText(/immediate-release and delayed-release tablets/i)
     ).toBeInTheDocument();
   });
 

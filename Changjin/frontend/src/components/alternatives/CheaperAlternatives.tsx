@@ -13,12 +13,15 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tab,
+  Tabs,
   TextField,
   Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { useSearchParams } from 'react-router-dom';
 import type { BiologicFamily, EquivalenceGroup } from '../../types/api';
+import { oldestSource, SnapshotMismatch } from '../../services/api/release';
 import { useAlternatives } from '../../hooks/useAlternatives';
 import { EquivalenceGroupCard } from '../substitutability/EquivalenceGroupCard';
 import { groupKey, switchPair } from '../substitutability/groups';
@@ -28,11 +31,13 @@ import { formatAmount, numberCell } from '../substitutability/format';
 import { BiologicFamilyCard } from '../substitutability/BiologicFamilyCard';
 import { AtcClassPanel } from '../substitutability/AtcClassPanel';
 import { useAtcClasses } from '../../hooks/useAtcClasses';
+import { BatchReview } from './BatchReview';
+import { ProductComparison } from './ProductComparison';
 import { SwitchSummary } from './SwitchSummary';
 import { serifStack } from '../../styles/theme';
 
 /** Brands with a large, verifiable saving — a starting point that is not empty. */
-const EXAMPLES = ['Lipitor', 'Zestril', 'Tenormin', 'Nexium', 'Singulair'];
+const EXAMPLES = ['Lipitor 20 mg', 'Semglee', 'Cialis 20 mg', 'Humira'];
 
 const HighlightTable: React.FC<{ groups: EquivalenceGroup[]; onPick: (name: string) => void }> = ({
   groups,
@@ -43,10 +48,10 @@ const HighlightTable: React.FC<{ groups: EquivalenceGroup[]; onPick: (name: stri
       <TableHead>
         <TableRow>
           <TableCell>Brand</TableCell>
-          <TableCell>Lowest-cost rated equivalent</TableCell>
+          <TableCell>Generic product</TableCell>
           <TableCell sx={numberCell}>Brand NADAC $/unit</TableCell>
           <TableCell sx={numberCell}>Generic NADAC $/unit</TableCell>
-          <TableCell sx={numberCell}>Saving</TableCell>
+          <TableCell sx={numberCell}>NADAC reduction</TableCell>
         </TableRow>
       </TableHead>
       <TableBody>
@@ -60,7 +65,12 @@ const HighlightTable: React.FC<{ groups: EquivalenceGroup[]; onPick: (name: stri
               sx={{ cursor: 'pointer' }}
               onClick={() => onPick(pair.brand.tradeName)}
             >
-              <TableCell sx={{ fontWeight: 600 }}>{pair.brand.tradeName}</TableCell>
+              <TableCell>
+                <Button size="small" onClick={event => { event.stopPropagation(); onPick(pair.brand.tradeName); }}>
+                  {pair.brand.tradeName}
+                </Button>
+                <Typography variant="caption" display="block">{group.strength} · per {pair.brand.pricingUnit}</Typography>
+              </TableCell>
               <TableCell>{pair.generic.tradeName}</TableCell>
               <TableCell sx={numberCell}>{formatAmount(pair.brand.acquisitionCost)}</TableCell>
               <TableCell sx={numberCell}>{formatAmount(pair.generic.acquisitionCost)}</TableCell>
@@ -87,7 +97,7 @@ const BiologicHighlightTable: React.FC<{
           <TableCell>Cheapest follow-on</TableCell>
           <TableCell sx={numberCell}>Reference NADAC $/unit</TableCell>
           <TableCell sx={numberCell}>Follow-on NADAC $/unit</TableCell>
-          <TableCell sx={numberCell}>Saving</TableCell>
+          <TableCell sx={numberCell}>NADAC reduction</TableCell>
         </TableRow>
       </TableHead>
       <TableBody>
@@ -95,16 +105,21 @@ const BiologicHighlightTable: React.FC<{
           const saving = family.savings[0];
           return (
             <TableRow
-              key={family.molecule}
+              key={family.molecule + family.referenceProduct}
               hover
               sx={{ cursor: 'pointer' }}
               onClick={() => onPick(saving.fromName)}
             >
-              <TableCell sx={{ fontWeight: 600 }}>{saving.fromName}</TableCell>
+              <TableCell>
+                <Button size="small" onClick={event => { event.stopPropagation(); onPick(saving.fromName); }}>
+                  {saving.fromName}
+                </Button>
+                <Typography variant="caption" display="block">{saving.strength} · per {saving.pricingUnit}</Typography>
+              </TableCell>
               <TableCell>
                 {saving.toName}{' '}
                 <Chip
-                  label={saving.grade === 'A' ? 'interchangeable' : 'biosimilar'}
+                  label={saving.rule}
                   size="small"
                   variant="outlined"
                   color={saving.grade === 'A' ? 'success' : 'warning'}
@@ -127,32 +142,31 @@ const BiologicHighlightTable: React.FC<{
 export const CheaperAlternatives: React.FC = () => {
   // The query lives in the URL so a result is a link someone can send.
   const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get('drug') ?? '';
+  const batch = searchParams.get('view') === 'review';
+  const query = batch ? '' : searchParams.get('drug') ?? '';
   const [draft, setDraft] = useState(query);
 
-  const result = useAlternatives(query);
-  // Grade C, and kept last on purpose: the FDA answers come first, and this is
-  // background a reader opens rather than an answer offered to them. Fed the
-  // ingredients FDA resolution already produced, because a brand name reaches
-  // no ATC class on its own.
-  const ingredients = React.useMemo(
-    () => (result.status === 'found'
-      ? [...new Set(result.groups.map((g) => g.ingredient))] as string[]
-      : []),
-    [result],
-  );
-  const atcClasses = useAtcClasses(ingredients);
-  // The disclaimer sits above the results and so outlives them; only the states
-  // that carry meta can date the extract, and the rest simply omit the age
-  // rather than assuming it is current.
-  const generatedDate =
-    result.status === 'idle' || result.status === 'found'
-      ? result.meta.generated
-      : undefined;
+  const direct = searchParams.get('view') === 'atc';
+  React.useEffect(() => setDraft(query), [query]);
+  const result = useAlternatives(query, !direct);
+  const { orange, purple } = result;
+  const selecting = !direct && !batch && (searchParams.has('first') || searchParams.has('second'));
+  const ingredients = direct ? [query] : selecting ? [] : [...new Set(result.groups.map(g => g.ingredient))];
+  const atc = useAtcClasses(ingredients, direct);
+  const ob = !direct ? orange.data?.meta : undefined;
+  const pb = !direct ? purple.data?.meta : undefined;
+  const metadata = [ob, pb, ...(direct || ingredients.length ? [atc.meta] : [])];
+  const oldest = metadata.flatMap(m => m ? [oldestSource(m)] : []).sort()[0];
+  const issues = [
+    { name: 'Orange Book', failed: !direct && orange.isError, error: orange.error, retry: orange.refetch },
+    { name: 'Purple Book', failed: !direct && purple.isError, error: purple.error, retry: purple.refetch },
+    { name: 'ATC', failed: (direct || ingredients.length > 0) && !!atc.error, error: atc.error, retry: atc.retry },
+  ].filter(source => source.failed);
+  const classes = <AtcClassPanel classes={atc.classes} queryName={query} rule={atc.rule} rules={atc.rules} />;
 
   const submit = (value: string) => {
     setDraft(value);
-    const next = new URLSearchParams(searchParams);
+    const next = new URLSearchParams(direct ? { view: 'atc' } : {});
     if (value.trim()) next.set('drug', value.trim());
     else next.delete('drug');
     setSearchParams(next);
@@ -165,16 +179,28 @@ export const CheaperAlternatives: React.FC = () => {
           Substitutability
         </Typography>
         <Typography variant="h2" component="h1" sx={{ mb: 1.5, fontFamily: serifStack }}>
-          Therapeutic equivalence lookup
+          {batch ? 'Batch product review' : direct ? 'WHO ATC class lookup' : 'Therapeutic equivalence lookup'}
         </Typography>
         <Typography variant="body1" color="text.secondary" sx={{ maxWidth: 660 }}>
-          Find FDA-rated equivalents and compare published pharmacy acquisition costs.
+          {batch ? 'Check public product IDs and compare a previous review with the current FDA indexes.'
+            : direct ? 'Browse substances by chemical subgroup. Classification alone does not establish equivalence.'
+            : 'Check FDA product records and compare verified pharmacy acquisition costs.'}
         </Typography>
       </Box>
 
-      <ClinicalDisclaimer generated={generatedDate} />
+      <ClinicalDisclaimer generated={oldest} />
+      <Tabs value={batch ? 'review' : direct ? 'atc' : 'fda'} aria-label="Lookup source"
+        variant="scrollable" allowScrollButtonsMobile sx={{ mb: 2 }}
+        onChange={(_, value) => {
+          setDraft('');
+          setSearchParams(value === 'fda' ? {} : { view: value });
+        }}>
+        <Tab value="fda" label="FDA products" />
+        <Tab value="atc" label="WHO ATC classes" />
+        <Tab value="review" label="Batch review" />
+      </Tabs>
 
-      <Paper variant="outlined" sx={{ p: 2.5, mb: 4 }}>
+      {!batch && <Paper variant="outlined" sx={{ p: 2.5, mb: 4 }}>
         <Box
           component="form"
           onSubmit={(event: React.FormEvent) => {
@@ -186,8 +212,8 @@ export const CheaperAlternatives: React.FC = () => {
             <TextField
               fullWidth
               size="small"
-              label="Brand or generic name"
-              placeholder="e.g. Lipitor"
+              label={direct ? 'Ingredient or ATC class code' : 'Brand or generic name, optional strength'}
+              placeholder={direct ? 'C10AA or atorvastatin' : 'Lipitor 20 mg'}
               value={draft}
               onChange={event => setDraft(event.target.value)}
             />
@@ -204,31 +230,58 @@ export const CheaperAlternatives: React.FC = () => {
           <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
             Try:
           </Typography>
-          {EXAMPLES.map(name => (
+          {(direct ? ['C10AA', 'N06AB', 'Atorvastatin'] : EXAMPLES).map(name => (
             <Chip key={name} label={name} size="small" onClick={() => submit(name)} />
           ))}
         </Stack>
-      </Paper>
+      </Paper>}
 
-      {result.status === 'loading' && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 4 }}>
-          <CircularProgress size={20} />
-          <Typography variant="body2" color="text.secondary">
-            Loading FDA equivalence and price data&hellip;
-          </Typography>
-        </Box>
+      {issues.map(source => (
+        <Alert key={source.name} severity="warning" sx={{ mb: 2 }}
+          action={<Button size="small" onClick={() => void source.retry()}>Retry {source.name}</Button>}>
+          {source.name} records are unavailable. {source.error instanceof SnapshotMismatch
+            ? source.error.message : 'Results may be incomplete.'}
+        </Alert>
+      ))}
+      <Stack spacing={0.5} sx={{ mb: 2, color: 'text.secondary' }}>
+        {ob && <Typography variant="body2">
+          {ob.coverage.groups.toLocaleString()} Orange Book groups · {ob.coverage.withAcquisitionCostSaving?.toLocaleString() ?? '—'} with comparable NADAC
+          {ob.sources && ' · FDA file ' + ob.sources.orange_book.date}
+        </Typography>}
+        {pb && <Typography variant="body2">
+          {pb.coverage.families ?? '—'} biologic families · {pb.coverage.withAcquisitionCostSaving ?? '—'} with comparable NADAC
+          {pb.sources && ' · Purple Book ' + pb.sources.purple_book.date.slice(0, 7)}
+        </Typography>}
+        {direct && atc.meta && <Typography variant="body2">
+          {atc.meta.coverage.classes} ATC classes · {atc.meta.coverage.withAcquisitionCost ?? '—'} with NADAC records
+          {atc.meta.sources && ' · RxNav ' + atc.meta.sources.rxnav.date}
+        </Typography>}
+        {metadata.some(m => m?.snapshot) && <Typography variant="caption">
+          CMS NADAC {metadata.find(m => m?.sources)?.sources?.nadac.date} · openFDA NDC{' '}
+          {metadata.find(m => m?.sources)?.sources?.openfda_ndc.date} · snapshot {metadata.find(m => m?.snapshot)?.snapshot}
+        </Typography>}
+        {ob && pb && <Typography variant="caption">
+          Groups, families and ATC classes count different memberships and cannot be added together.
+        </Typography>}
+      </Stack>
+      {batch && (orange.data && purple.data
+        ? <BatchReview orange={orange.data} purple={purple.data} />
+        : <Alert severity="info">Batch review requires both FDA indexes to check for missing products.</Alert>)}
+      {((!direct && result.status === 'loading') || (direct && atc.loading)) && (
+        <Stack role="status" direction="row" spacing={1} alignItems="center">
+          <CircularProgress size={18} /> <Typography>Loading records…</Typography>
+        </Stack>
       )}
-
-      {result.status === 'error' && <Alert severity="error">{result.message}</Alert>}
-
-      {/* A miss is a next step, not a dead end. */}
-      {result.status === 'no-match' && (
+      {direct && atc.meta && <>
+        {query && !atc.classes.length && <Alert severity="info">No match in the loaded ATC index.</Alert>}
+        {classes}
+        {atc.classes.length > 0 && <NadacDisclaimer />}
+      </>}
+      {!direct && !batch && result.status === 'no-match' && (
         <Alert severity="info" variant="outlined">
-          <Typography variant="body2" sx={{ mb: result.suggestions.length ? 1 : 0 }}>
-            No FDA therapeutic-equivalence group for <strong>{result.query}</strong>. Only
-            multi-source products carry an equivalence rating, so a drug still under
-            patent, a biologic (licensed through the Purple Book instead), or a name
-            spelled differently from the Orange Book will not appear.
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            No match in the loaded indexes for <strong>{result.query}</strong>. This does not establish
+            FDA status. Try a full name without the strength, or check the spelling.
           </Typography>
           {result.suggestions.length > 0 && (
             <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
@@ -240,26 +293,15 @@ export const CheaperAlternatives: React.FC = () => {
         </Alert>
       )}
 
-      {result.status === 'idle' && (
+      {!direct && !batch && result.status === 'idle' && (
         <>
-          <Typography variant="h6" gutterBottom>
-            Largest published price differences
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {result.meta.coverage.groups.toLocaleString()} equivalence groups
-            {/* A payload predating the contract step does not carry this
-                count. Printing 0 would be a figure the data never gave;
-                dropping the clause says less and nothing false. */}
-            {result.meta.coverage.withAcquisitionCostSaving !== undefined && (
-              <>
-                ,{' '}
-                {result.meta.coverage.withAcquisitionCostSaving.toLocaleString()} of
-                which have both a priced brand and a priced generic
-              </>
-            )}
-            . Select a row to open it.
-          </Typography>
-          <HighlightTable groups={result.highlights} onPick={submit} />
+          {result.highlights.length > 0 && <>
+            <Typography variant="h6" gutterBottom>Published pharmacy acquisition cost differences</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Each example uses one strength, one shared FDA code and the same pricing unit.
+            </Typography>
+            <HighlightTable groups={result.highlights} onPick={submit} />
+          </>}
 
           {result.biologicHighlights.length > 0 && (
             <>
@@ -277,10 +319,10 @@ export const CheaperAlternatives: React.FC = () => {
         </>
       )}
 
-      {result.status === 'found' && (
+      {!direct && !batch && result.status === 'found' && (
         <>
           <Typography variant="h6" gutterBottom>
-            {[
+            {selecting ? 'Product comparison' : [
               result.groups.length > 0 &&
                 `${result.groups.length} equivalence group${result.groups.length === 1 ? '' : 's'}`,
               result.biologics.length > 0 &&
@@ -291,33 +333,22 @@ export const CheaperAlternatives: React.FC = () => {
             for {result.query}
           </Typography>
 
-          {result.groups.map(group => (
+          {selecting && <Button sx={{ mb: 1 }} onClick={() => submit(query)}>Back to all matches</Button>}
+          <ProductComparison key={query + (selecting ? '/pair' : '/all')} groups={result.groups} families={result.biologics}
+            orange={orange.data} purple={purple.data} />
+          {!selecting && result.groups.map(group => (
             <Box key={groupKey(group)} sx={{ mb: 4 }}>
               <SwitchSummary group={group} />
               <EquivalenceGroupCard group={group} />
             </Box>
           ))}
 
-          {result.biologics.map(family => (
-            <BiologicFamilyCard key={family.molecule} family={family} />
+          {!selecting && result.biologics.map(family => (
+            <BiologicFamilyCard key={family.molecule + family.referenceProduct} family={family} />
           ))}
 
-          {/* Grade C, last and collapsed: the FDA findings above answer the
-              question, this is background a reader chooses to open. */}
-          <AtcClassPanel
-            classes={atcClasses.classes}
-            queryName={query}
-            rule={atcClasses.rule}
-            rules={atcClasses.rules}
-          />
-
+          {!selecting && classes}
           <NadacDisclaimer />
-
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block' }}>
-            Sources: FDA Orange Book &middot; CMS NADAC week of {result.meta.nadacWeek}
-            {' '}&middot; openFDA NDC {result.meta.openFdaNdc} &middot; generated{' '}
-            {result.meta.generated}
-          </Typography>
         </>
       )}
     </Box>

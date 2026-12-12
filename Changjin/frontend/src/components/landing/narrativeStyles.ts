@@ -37,6 +37,7 @@ header[data-pill-backdrop='true'] .MuiTypography-caption { color:#536b65; }
 .pill-action:hover { background:#2c6253; }
 .pill-action span { font-size:23px; line-height:1; }
 .pill-text-link { font-size:12px; text-underline-offset:6px; }
+.pill-fda { display:inline-block; margin-top:14px; color:var(--ink); font-weight:600; }
 .pill-structure { display:flex; align-items:center; gap:10px; width:max-content; max-width:100%; padding:8px 12px 8px 0; border-top:1px solid #254b3e33; }
 .pill-structure>span { font:9px/1.7 'SFMono-Regular',Consolas,monospace; color:var(--muted); }
 .pill-structure svg { mix-blend-mode:multiply; }

@@ -12,15 +12,7 @@ export interface MoleculeViewerProps {
   label?: string;
 }
 
-interface MoleculeProperties {
-  molecularWeight: number;
-  logP: number;
-  hBondDonors: number;
-  hBondAcceptors: number;
-  rotatableBonds: number;
-  ringCount: number;
-  aromaticRingCount: number;
-}
+import type { MoleculeProperties } from '../../services/rdkit/rdkitService';
 
 const placeholderSVG = (w: number, h: number, message: string): string =>
   `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">
@@ -173,22 +165,22 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
           </Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              Mol. Weight: {properties.molecularWeight?.toFixed(2) || 'N/A'} g/mol
+              Mol. Weight: {properties.molecularWeight?.toFixed(2) ?? 'N/A'} g/mol
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              LogP: {properties.logP?.toFixed(2) || 'N/A'}
+              LogP: {properties.logP?.toFixed(2) ?? 'N/A'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              HBD: {properties.hBondDonors || 'N/A'}
+              HBD: {properties.hBondDonors ?? 'N/A'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              HBA: {properties.hBondAcceptors || 'N/A'}
+              HBA: {properties.hBondAcceptors ?? 'N/A'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Rotatable Bonds: {properties.rotatableBonds || 'N/A'}
+              Rotatable Bonds: {properties.rotatableBonds ?? 'N/A'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Rings: {properties.ringCount || 'N/A'}
+              Rings: {properties.ringCount ?? 'N/A'}
             </Typography>
           </Box>
         </Box>

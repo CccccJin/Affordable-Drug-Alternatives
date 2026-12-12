@@ -12,7 +12,7 @@ import {
   Button,
   Divider,
   IconButton,
-  CircularProgress,
+  Alert,
   Tooltip,
   useTheme,
   alpha,
@@ -27,7 +27,8 @@ import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import type { RootState } from '../../store/store';
 import { clearHistory } from '../../store/slices/searchSlice';
-import { useCompoundSearch } from '../../hooks/useSearch';
+import { toggleFavorite, useFavorites } from '../../hooks/useFavorites';
+import { searchParamsFor } from '../../hooks/useSearch';
 import { monoStack } from '../../styles/theme';
 
 export const History: React.FC = () => {
@@ -35,41 +36,38 @@ export const History: React.FC = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const searchHistory = useSelector((state: RootState) => state.search.history);
-  const [searchingItem, setSearchingItem] = useState<string | null>(null);
-
-  const { searchBySMILES, searchByName } = useCompoundSearch();
+  const favorites = useFavorites();
+  const [copyStatus, setCopyStatus] = useState('');
 
   const handleClearHistory = () => {
     dispatch(clearHistory());
   };
 
-  const handleCopyQuery = (query: string) => {
-    navigator.clipboard.writeText(query);
-  };
-
-  const handleHistoryItemClick = async (entry: (typeof searchHistory)[0]) => {
-    setSearchingItem(entry.id);
-
+  const handleCopyQuery = async (query: string) => {
     try {
-      if (entry.type === 'smiles') {
-        await searchBySMILES(entry.query, false); // Use regular search for history
-      } else {
-        await searchByName(entry.query, false); // Use regular search for history
-      }
-
-      const params = new URLSearchParams({
-        query: entry.query,
-        type: entry.type,
-        ai: 'false',
-      });
-
-      navigate(`/results?${params.toString()}`);
-    } catch (error) {
-      console.error('Error rerunning historical search:', error);
-    } finally {
-      setSearchingItem(null);
+      await navigator.clipboard.writeText(query);
+      setCopyStatus('Query copied.');
+    } catch {
+      setCopyStatus('Clipboard unavailable. Select the query text to copy it.');
     }
   };
+
+  const handleHistoryItemClick = (entry: (typeof searchHistory)[0]) => {
+    const params = searchParamsFor(entry.query, entry.type, false, entry.filters);
+    navigate('/results?' + params.toString());
+  };
+
+  const saved = favorites.length > 0 && (
+    <Box component="section" sx={{ mb: 4 }}>
+      <Typography variant="h6" sx={{ mb: 1 }}>Favorite compounds</Typography>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+        {favorites.map(id => <Chip key={id} label={id}
+          onClick={() => navigate('/results?' + searchParamsFor(id, 'name', false))}
+          onDelete={() => toggleFavorite(id)} />)}
+      </Box>
+      <Typography variant="caption">Stored on this device. Select an ID to search it again.</Typography>
+    </Box>
+  );
 
   const formatTimestamp = (timestamp: number) => {
     const date = new Date(timestamp);
@@ -131,8 +129,10 @@ export const History: React.FC = () => {
     return (
       <Box sx={{ maxWidth: 880, mx: 'auto' }}>
         {pageHeader}
+      {saved}
 
-        <Card elevation={0} className="anim-fade-up anim-delay-1">
+        {copyStatus && <Alert onClose={() => setCopyStatus('')} sx={{ mb: 2 }} severity="info">{copyStatus}</Alert>}
+      <Card elevation={0} className="anim-fade-up anim-delay-1">
           <Box
             sx={{
               display: 'flex',
@@ -186,7 +186,9 @@ export const History: React.FC = () => {
   return (
     <Box sx={{ maxWidth: 880, mx: 'auto' }}>
       {pageHeader}
+      {saved}
 
+      {copyStatus && <Alert onClose={() => setCopyStatus('')} sx={{ mb: 2 }} severity="info">{copyStatus}</Alert>}
       <Card elevation={0} className="anim-fade-up anim-delay-1">
         <List disablePadding>
           {searchHistory.map((entry, index) => (
@@ -218,7 +220,6 @@ export const History: React.FC = () => {
               >
                 <ListItemButton
                   onClick={() => handleHistoryItemClick(entry)}
-                  disabled={searchingItem === entry.id}
                   sx={{
                     px: 3,
                     py: 2,
@@ -229,9 +230,6 @@ export const History: React.FC = () => {
                   }}
                 >
                   <ListItemIcon sx={{ minWidth: 44 }}>
-                    {searchingItem === entry.id ? (
-                      <CircularProgress size={20} color="primary" />
-                    ) : (
                       <Box
                         sx={{
                           width: 34,
@@ -246,7 +244,6 @@ export const History: React.FC = () => {
                       >
                         <SearchIcon sx={{ fontSize: 18 }} />
                       </Box>
-                    )}
                   </ListItemIcon>
 
                   <ListItemText

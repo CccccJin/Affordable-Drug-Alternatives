@@ -23,18 +23,18 @@ import { CompoundDetails } from './CompoundDetails';
 /** Behind the Analytics tab, and the rest of this page's recharts weight. */
 const AnalyticsDashboard = lazy(() =>
   import('../charts/AnalyticsDashboard').then(m => ({ default: m.AnalyticsDashboard })));
-import {
-  DEFAULT_SIMILARITY_THRESHOLD,
-  StaticSearchApi,
-  withLoadedDescriptors,
-} from '../../services/api/staticSearchApi';
-import type { Compound, SearchResponse } from '../../types/api';
+import { useQuery } from '@tanstack/react-query';
+import { compoundQuery, readFilters } from '../../hooks/useSearch';
+import { withLoadedDescriptors } from '../../services/api/staticSearchApi';
+import type { Compound } from '../../types/api';
+import { NameChoices } from '../search/NameChoices';
+import { AmbiguousCompoundName } from '../../services/api/staticSearchApi';
 import { useDescriptors } from '../../hooks/useDescriptors';
 import { monoStack } from '../../styles/theme';
 
 export const SearchResults: React.FC = () => {
   const theme = useTheme();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const dispatch = useDispatch();
   const searchState = useSelector((state: RootState) => state.search);
   const selectedCompound = useSelector(
@@ -52,9 +52,8 @@ export const SearchResults: React.FC = () => {
   const descriptors = useDescriptors(sortBy === 'molecular_weight');
   const [filterQuery, setFilterQuery] = useState('');
   const [activeTab, setActiveTab] = useState(0);
-  const [results, setResults] = useState<SearchResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+  const filters = React.useMemo(() => readFilters(searchParams), [searchParams]);
+  const { data: results, isLoading, error } = useQuery(compoundQuery(query, searchType, useAI, filters));
 
   const handleViewDetails = (compound: Compound) => {
     dispatch(setSelectedCompound(compound));
@@ -75,45 +74,10 @@ export const SearchResults: React.FC = () => {
   };
 
   useEffect(() => {
-    let cancelled = false;
     setCurrentPage(1);
-    const runSearch = async () => {
-      if (!query) {
-        setResults(null);
-        return;
-      }
-
-      setIsLoading(true);
-      setError(null);
-
-      try {
-        let searchQuery = query;
-        if (searchType === 'name') {
-          const resolved = await StaticSearchApi.resolveName({ name: query });
-          searchQuery = resolved.smiles;
-        }
-
-        const response = useAI
-          ? await StaticSearchApi.searchAI()
-          : await StaticSearchApi.search({
-              smiles: searchQuery,
-              threshold: DEFAULT_SIMILARITY_THRESHOLD,
-              max_results: 50,
-              enable_post_processing: true,
-              filters: searchState.filters,
-            });
-
-        if (!cancelled) setResults(response);
-      } catch (searchError) {
-        if (!cancelled) setError(searchError instanceof Error ? searchError : new Error('Search failed'));
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    };
-
-    runSearch();
-    return () => { cancelled = true; };
-  }, [query, searchType, useAI, searchState.filters]);
+    setFilterQuery('');
+    dispatch(setSelectedCompound(null));
+  }, [dispatch, searchParams]);
 
   const visibleResults = React.useMemo(() => {
     if (!results) {
@@ -152,7 +116,7 @@ export const SearchResults: React.FC = () => {
     };
   }, [filterQuery, results, sortBy, descriptors.ready]);
 
-  const activeFilterEntries = Object.entries(searchState.filters);
+  const activeFilterEntries = Object.entries(filters);
 
   return (
     <Box>
@@ -222,7 +186,16 @@ export const SearchResults: React.FC = () => {
 
       {/* Tab content */}
       <Box className="anim-fade-up anim-delay-2">
-        {activeTab === 0 ? (
+        {error instanceof AmbiguousCompoundName ? (
+          <Alert severity="info">{error.message}
+            <NameChoices choices={error.choices} onPick={id => {
+              const next = new URLSearchParams(searchParams);
+              next.set('query', id);
+              next.set('type', 'name');
+              setSearchParams(next);
+            }} />
+          </Alert>
+        ) : activeTab === 0 ? (
           <ResultsList
             results={visibleResults}
             isLoading={isLoading}

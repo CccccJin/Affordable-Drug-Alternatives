@@ -9,8 +9,7 @@
   "notes": [
     "Static export for GitHub Pages; no local database or API required.",
     "Contains public compound identifiers, preferred names, canonical SMILES, and processed RDKit descriptor fields.",
-    "Morgan fingerprints ship alongside in fingerprints.bin; ChemBERTa embeddings, prices and private data do not.",
-    "Demo subset: 5,000 lowest-numbered ChEMBL IDs from the full 42,231-record export, to keep the GitHub Pages deployment lightweight."
+    "Morgan fingerprints ship alongside in fingerprints.bin; ChemBERTa embeddings, prices and private data do not."
   ],
   "fingerprints": {
     "file": "fingerprints.bin",

@@ -216,20 +216,27 @@ def render(res: dict) -> str:
             w("")
 
     # --- end to end --------------------------------------------------------
-    w("## 4. End-to-end — top-1 recommendation")
+    w("## 4. End-to-end product matching")
     w("")
-    w("Given an originator, the pipeline retrieves candidates, filters them with "
-      "the adjudicator's own `a_grade_group` (the same call `price_compare` "
-      "makes, not the ground-truth function), ranks by NADAC unit price, and "
-      "returns the cheapest. A recommendation counts as correct only if the "
-      "Orange Book independently rates it AB-equivalent to the query.")
+    w("The Python check starts from a labelled RxCUI and uses the adjudicator's "
+      "`a_grade_group`. A conflicting query product stays in the denominator with no candidate. "
+      "For packages with a common pricing unit and TE code, the check selects the lowest "
+      "verified pharmacy acquisition cost. When comparison is unavailable it uses FDA ID order. "
+      "A correct top result must independently share the query's AB subgroup, ingredient, "
+      "form, route and strength. This tests product matching, not clinical suitability.")
     w("")
     w(f"| Metric | Value |")
     w("|---|---:|")
     w(f"| Originators evaluated | {e2e['queries']} |")
+    if "unavailable_labels" in e2e:
+        w(f"| Label unavailable in retrieval index, excluded | {e2e['unavailable_labels']} |")
+    if "ranked_by_acquisition_cost" in e2e:
+        w(f"| Ranked by verified acquisition cost | {e2e['ranked_by_acquisition_cost']} |")
+    if "query_conflicts" in e2e:
+        w(f"| Query conflicts counted as misses | {e2e['query_conflicts']} |")
     w(f"| Top-1 is a true AB-equivalent | {e2e['top1_correct']} |")
     w(f"| **Top-1 accuracy** | **{pct(e2e['top1_accuracy'])}** |")
-    w(f"| No recommendation returned | {e2e['no_recommendation']} |")
+    w(f"| No candidate returned | {e2e['no_recommendation']} |")
     w("")
     if e2e.get("failures"):
         w("Failures, for inspection:")
@@ -241,7 +248,7 @@ def render(res: dict) -> str:
               f"{f.get('top1')} | {f.get('top1_strength', '')} |")
         w("")
     if e2e.get("examples"):
-        w("<details><summary>Sample recommendations</summary>")
+        w("<details><summary>Sample results</summary>")
         w("")
         w("| Query | Top-1 | Correct |")
         w("|---|---|---|")

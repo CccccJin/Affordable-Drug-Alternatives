@@ -10,6 +10,8 @@ const member = (
   bla: string, t: string, lt: string, g: 'reference' | 'A' | 'B',
   p: number | null, u: string | null, ref: string | null
 ) => ({
+  no: '001', ndc: bla + '01001', date: '2026-08-26', device: 'Pre-Filled Syringe',
+  rule: g === 'A' ? 'A3' : g === 'B' ? 'B4' : '',
   b: bla, a: `BLA${bla}`, t, m: 'APPLICANT', lt, g,
   r: 'SUBCUTANEOUS', df: 'INJECTION', s: '40MG/0.8ML', p, u, ref,
 });
@@ -22,8 +24,8 @@ const wire = {
   },
   groups: [
     {
-      i: 'ADALIMUMAB', n: 3,
-      sav: [{ u: 'EA', from: 'Humira', fp: 3366.12, to: 'Simlandi', tp: 478.65, g: 'A' as const, sv: 85.8 }],
+      i: 'ADALIMUMAB', n: 3, ref: 'Humira', b5: true,
+      sav: [{ fn: '12505701001', tn: '76102401001', s: '40MG/0.8ML', rule: 'A3', device: 'Pre-Filled Syringe', u: 'EA', from: 'Humira', fp: 3366.12, to: 'Simlandi', tp: 478.65, g: 'A' as const, sv: 85.8 }],
       mem: [
         member('125057', 'Humira', '351(a)', 'reference', 3366.12, 'EA', null),
         member('761024', 'Simlandi', '351(k) Interchangeable', 'A', 478.65, 'EA', 'Humira'),
@@ -31,7 +33,7 @@ const wire = {
       ],
     },
     {
-      i: 'RITUXIMAB', n: 2, sav: [],
+      i: 'RITUXIMAB', n: 2, ref: 'Rituxan', b5: false, sav: [],
       mem: [
         member('103705', 'Rituxan', '351(a)', 'reference', null, null, null),
         member('761088', 'Ruxience', '351(k) Biosimilar', 'B', null, null, 'Rituxan'),
@@ -127,4 +129,19 @@ describe('biologicHighlights', () => {
     // Rituximab has members but no NADAC price on either side.
     expect(highlights.map(f => f.molecule)).not.toContain('RITUXIMAB');
   });
+});
+
+it('suppresses the relationship and difference if the heading names a different originator', async () => {
+  const changed = { ...wire, groups: [{ ...wire.groups[0], ref: 'Other' }] };
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => changed })) as unknown as typeof fetch;
+  const data = await loadBiologics();
+  expect(data.families[0].members[1].grade).toBe('unverified');
+  expect(data.families[0].savings).toHaveLength(0);
+  expect(biologicHighlights(data)).toHaveLength(0);
+});
+
+it('does not show a different follow-on comparison for an unpriced query', async () => {
+  const data = await loadBiologics();
+  expect(lookupBiologics(data, 'Idacio')[0].savings).toHaveLength(0);
+  expect(lookupBiologics(data, 'Simlandi')[0].savings).toHaveLength(1);
 });

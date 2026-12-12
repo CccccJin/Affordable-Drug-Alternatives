@@ -1,0 +1,115 @@
+import { jest } from '@jest/globals';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { CheaperAlternatives } from '../components/alternatives/CheaperAlternatives';
+import { __resetSubstitutabilityCache } from '../services/api/substitutabilityApi';
+import { __resetBiologicsCache } from '../services/api/biologicsApi';
+import { __resetAtcCache } from '../services/api/atcApi';
+
+const drug = {
+  meta: { snapshot: 'fixture123', orange_book: 'products.txt', generated: '2026-12-12',
+    nadac_week: '2026-12-09', openfda_ndc: '2026-12-11', cost_basis: 'acquisition_cost',
+    coverage: { groups: 1, with_acquisition_cost_saving: 1, members: 2 } },
+  groups: [{ i: 'TEST', df: 'TABLET', r: 'ORAL', s: '20MG', n: 2, sv: -22, su: 'EA',
+    code: 'AB1', rule: 'A1',
+    mem: [
+      { a: 'NDA001222', no: '003', t: 'BRAND', m: 'X', te: 'AB1', b: 1, p: 1, u: 'EA',
+        ndc: '00001000101', date: '2026-11-22' },
+      { a: 'ANDA100012', no: '001', t: 'GENERIC', m: 'Y', te: 'AB1', b: 0, p: 1.22, u: 'EA',
+        ndc: '00002000101', date: '2026-11-22' },
+    ] }],
+  name_index: { BRAND: [0], TEST: [0] },
+};
+const empty = { meta: { generated: '2026-12-12', coverage: { families: 0 } }, groups: [], name_index: {} };
+
+const atcClass = {
+  meta: { generated: '2026-12-12', rule: 'C2', coverage: { classes: 1, with_acquisition_cost: 0 } },
+  groups: [{ c: 'C10AA', n: 'Example class', np: 0, mem: [{ i: 'TEST' }, { i: 'OTHER' }] }],
+  name_index: { TEST: [0] },
+};
+
+const show = (path: string, unavailable = '') => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  global.fetch = jest.fn(async (url: unknown) => {
+    const href = String(url);
+    if (unavailable && href.endsWith(unavailable)) return { ok: false, status: 503 };
+    return { ok: true, json: async () => href.endsWith('substitutability.json') ? drug
+      : href.endsWith('atc_classes.json') ? atcClass : empty };
+  }) as unknown as typeof fetch;
+  return render(<QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={[path]}><CheaperAlternatives /></MemoryRouter>
+  </QueryClientProvider>);
+};
+
+beforeEach(() => {
+  __resetSubstitutabilityCache();
+  __resetBiologicsCache();
+  __resetAtcCache();
+});
+
+it('keeps the available source usable when the other source fails', async () => {
+  show('/alternatives?drug=brand%2020mg', 'biologics.json');
+  expect(await screen.findByText(/1 equivalence group for/i)).toBeInTheDocument();
+  const retry = await screen.findByRole('button', { name: /retry purple book/i });
+  expect(screen.queryByText(/loading FDA/i)).not.toBeInTheDocument();
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => empty })) as unknown as typeof fetch;
+  fireEvent.click(retry);
+  expect(await screen.findByText(/0 biologic families/i)).toBeInTheDocument();
+});
+
+it('shows the actual direction, full rule, package and source fields', async () => {
+  const { container } = show('/alternatives?drug=brand');
+  await screen.findByText(/1 equivalence group for/i);
+  expect(container.textContent).toMatch(/22\.0%\s*higher/i);
+  expect(container.textContent).not.toMatch(/lower published|saves|-22\.0%|Grade A/);
+  expect(container.textContent).toContain('A1');
+  expect(container.textContent).toContain('NDA001222/003');
+  expect(container.textContent).toContain('00001000101');
+  expect(container.textContent).toContain('2026-11-22');
+});
+
+it('distinguishes a missing index entry from an FDA determination', async () => {
+  show('/alternatives?drug=unlisted');
+  expect(await screen.findByText(/no match in the loaded/i)).toBeInTheDocument();
+  expect(screen.queryByText(/no FDA therapeutic-equivalence group/i)).not.toBeInTheDocument();
+});
+
+it('round-trips explicit products, their release and a directional NADAC comparison', async () => {
+  show('/alternatives?drug=brand&first=NDA001222%2F003&second=ANDA100012%2F001&snapshot=fixture123');
+  expect(await screen.findByRole('table', { name: /selected products/i })).toHaveTextContent('00002000101');
+  expect(screen.getByText(/22.0% higher than the first/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /download evidence/i })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('First product'), { target: { value: 'ANDA100012/001' } });
+  expect(screen.queryByRole('table', { name: /selected products/i })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Second product'), { target: { value: 'NDA001222/003' } });
+  expect(await screen.findByText(/18.0% lower than the first/i)).toBeInTheDocument();
+});
+
+it('does not silently recalculate an older shared comparison on a new snapshot', async () => {
+  show('/alternatives?drug=brand&first=NDA001222%2F003&second=ANDA100012%2F001&snapshot=old');
+  expect(await screen.findByText(/different snapshot/i)).toBeInTheDocument();
+  expect(screen.queryByRole('table', { name: /selected products/i })).toBeNull();
+});
+
+it('places a class reached through the resolved ingredient after the FDA records', async () => {
+  show('/alternatives?drug=brand');
+  const evidence = await screen.findByText(/Orange Book records/);
+  const atc = await screen.findByRole('heading', { name: 'Same drug class' });
+  expect(evidence.compareDocumentPosition(atc)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.getAllByText('Example class')).toHaveLength(1);
+});
+
+it('loads the independent class tab by code without fetching either FDA index', async () => {
+  show('/alternatives?view=atc&drug=C10AA');
+  expect(await screen.findByText('Example class')).toBeInTheDocument();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/equivalence group for/i)).toBeNull();
+  expect(screen.queryByText(/% lower/i)).toBeNull();
+});
+
+it('does not show drug-class suggestions on the FDA landing page', async () => {
+  show('/alternatives');
+  await screen.findByText(/1 Orange Book groups/);
+  expect(screen.queryByText('Same drug class')).toBeNull();
+});

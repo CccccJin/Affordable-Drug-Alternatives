@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
+from collections import defaultdict
 import re
 import sys
 from datetime import date
@@ -164,6 +166,8 @@ def write(compounds: list[dict]) -> None:
     metadata = json.loads((DATA / "metadata.json").read_text(encoding="utf-8"))
     metadata["source"] = "ChEMBL 35 export (chembl_export.csv)"
     metadata["records"] = len(compounds)
+    metadata["notes"] = [note for note in metadata.get("notes", [])
+                         if not note.startswith("Demo subset:")]
     metadata["fields"] = [WIRE[k] for k in CORE_KEYS]
     metadata["field_names"] = WIRE
     metadata["descriptors"] = {
@@ -189,18 +193,55 @@ def write(compounds: list[dict]) -> None:
         print(f"  wrote {path.name}: {raw / 1e6:.1f} MB raw, {gz / 1e6:.1f} MB gzipped")
 
 
+def write_synonyms(source: Path, data: Path = DATA) -> Path:
+    """Preserve exact ChEMBL synonyms, including names shared by several structures."""
+    raw = (data / "compounds.json").read_bytes()
+    selected = {r["id"]: r for r in json.loads(raw)}
+    names = defaultdict(set)
+    found = set()
+    csv.field_size_limit(sys.maxsize)
+    with source.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            key = row["molecule_chembl_id"]
+            if key not in selected:
+                continue
+            if row["canonical_smiles"].strip() != selected[key]["s"]:
+                raise ValueError(f"{key} structure differs from compounds.json")
+            found.add(key)
+            for s in row["molecule_synonyms"].split(";"):
+                name = " ".join(s.lower().split())
+                if name:
+                    names[name].add(key)
+    if len(found) != len(selected):
+        raise ValueError("Synonym source does not cover the selected ChEMBL release")
+    aliases = {k: sorted(ids) for k, ids in names.items()
+               if len(ids) > 1 or k != selected[next(iter(ids))]["n"].lower()}
+    out = data / "synonyms.json"
+    payload = {"compounds_sha256": hashlib.sha256(raw).hexdigest(), "aliases": aliases}
+    out.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    print(f"  wrote {len(aliases):,} additional names including "
+          f"{sum(len(v) > 1 for v in aliases.values()):,} ambiguous ones")
+    return out
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--limit", type=int, default=None,
                         help="cap the number of compounds (default: all named)")
     parser.add_argument("--source", type=Path, default=SOURCE)
+    parser.add_argument("--synonyms-only", action="store_true",
+                        help="rebuild only the lookup index for the current compound selection")
     args = parser.parse_args(argv)
 
     if not args.source.exists():
         print(f"Source not found: {args.source}", file=sys.stderr)
         return 1
 
+    if args.synonyms_only:
+        write_synonyms(args.source)
+        return 0
     write(select(args.limit, args.source))
+    write_synonyms(args.source)
     print("\nNow run: python export_demo_fingerprints.py")
     return 0
 

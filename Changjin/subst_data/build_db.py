@@ -24,16 +24,19 @@ rather than hidden.
 from __future__ import annotations
 
 import csv
+import re
+from datetime import date
 import json
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 try:
-    from .ndcutil import normalize_ndc9, normalize_appl_no, orange_book_appl_no
+    from .ndcutil import normalize_ndc9, normalize_ndc11, normalize_appl_no, orange_book_appl_no
 except ImportError:                                   # direct script execution
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from subst_data.ndcutil import normalize_ndc9, normalize_appl_no, orange_book_appl_no
+    from subst_data.ndcutil import normalize_ndc9, normalize_ndc11, normalize_appl_no, orange_book_appl_no
 
 CACHE = Path(__file__).resolve().parent / "cache"
 DB_PATH = CACHE / "substitutability.sqlite"
@@ -78,6 +81,12 @@ CREATE TABLE ndc_product (
 );
 CREATE INDEX ndc_appl ON ndc_product(appl_no);
 
+DROP TABLE IF EXISTS ndc_package;
+CREATE TABLE ndc_package (
+    ndc11 TEXT PRIMARY KEY, ndc9 TEXT NOT NULL, starts TEXT NOT NULL, ends TEXT NOT NULL
+);
+CREATE INDEX ndc_package_product ON ndc_package(ndc9);
+
 DROP TABLE IF EXISTS ndc_rxcui;
 CREATE TABLE ndc_rxcui (ndc9 TEXT, rxcui TEXT, PRIMARY KEY (ndc9, rxcui));
 CREATE INDEX nr_rx ON ndc_rxcui(rxcui);
@@ -89,7 +98,8 @@ CREATE TABLE pb_product (
     license_type TEXT, is_interchangeable INTEGER, is_biosimilar INTEGER,
     strength TEXT, dosage_form TEXT, route TEXT, marketing_status TEXT,
     approval_date TEXT, inter_approval_date TEXT,
-    ref_proper_name TEXT, ref_proper_name_key TEXT, ref_proprietary_name TEXT
+    ref_proper_name TEXT, ref_proper_name_key TEXT, ref_proprietary_name TEXT,
+    presentation TEXT
 );
 CREATE INDEX pb_appl ON pb_product(appl_no);
 CREATE INDEX pb_name ON pb_product(proper_name_key);
@@ -103,10 +113,11 @@ CREATE TABLE map_rxcui_appl (
 CREATE INDEX map_rx ON map_rxcui_appl(rxcui);
 CREATE INDEX map_appl ON map_rxcui_appl(appl_no);
 
-DROP TABLE IF EXISTS build_stat;
-CREATE TABLE build_stat (
+CREATE TABLE IF NOT EXISTS build_stat (
     section TEXT, metric TEXT, value REAL, denominator REAL, note TEXT
 );
+DELETE FROM build_stat WHERE section IN
+    ('orange_book', 'purple_book', 'openfda_ndc', 'mapping', 'nadac_join');
 """
 
 
@@ -125,9 +136,32 @@ def split_df_route(df_route: str) -> tuple[str, str]:
     return df_route.strip().upper(), ""
 
 
+def _packages(product, ndc9):
+    """Keep the intersection of the product and package marketing windows."""
+    for package in product.get("packaging") or []:
+        raw = package.get("package_ndc") or ""
+        if package.get("sample") is not False or not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", raw):
+            continue
+        ndc11 = normalize_ndc11(raw)
+        if not ndc11 or ndc11[:9] != ndc9:
+            continue
+        try:
+            starts = max(date.fromisoformat(item.get("marketing_start_date") or "0001-01-01")
+                         for item in (product, package))
+            ends = min(date.fromisoformat(item.get("marketing_end_date") or "9999-12-31")
+                       for item in (product, package))
+        except (TypeError, ValueError):
+            continue
+        if starts <= ends:
+            yield ndc11, ndc9, starts.isoformat(), ends.isoformat()
+
+
 class Builder:
-    def __init__(self, db_path: Path = DB_PATH):
+    def __init__(self, db_path: Path = DB_PATH, source_dir: Path = CACHE):
         self.db_path = db_path
+        self.ob_dir = source_dir / "orangebook"
+        self.ndc_json = source_dir / "openfda" / NDC_JSON.name
+        self.pb_csv = source_dir / "purplebook" / PB_CSV.name
         self.stats: list[tuple] = []
 
     def stat(self, section, metric, value, denominator=None, note=""):
@@ -136,7 +170,7 @@ class Builder:
 
     # -- Orange Book -------------------------------------------------------
     def load_orange_book(self, conn):
-        path = OB_DIR / "products.txt"
+        path = self.ob_dir / "products.txt"
         rows, bad_appl = [], 0
         with path.open(encoding="utf-8-sig", errors="replace") as fh:
             for r in csv.DictReader(fh, delimiter="~"):
@@ -164,7 +198,7 @@ class Builder:
             ("patent.txt", "ob_patent", 9),      # total columns in the target table
             ("exclusivity.txt", "ob_exclusivity", 4),
         ):
-            p = OB_DIR / fname
+            p = self.ob_dir / fname
             if not p.exists():
                 continue
             recs = []
@@ -185,12 +219,13 @@ class Builder:
 
     # -- openFDA NDC directory --------------------------------------------
     def load_ndc(self, conn):
-        with NDC_JSON.open(encoding="utf-8") as fh:
+        with self.ndc_json.open(encoding="utf-8") as fh:
             payload = json.load(fh)
         results = payload["results"]
         export_date = (payload.get("meta") or {}).get("last_updated", "")
 
         prod_rows, rx_rows = {}, set()
+        package_rows, conflicts = {}, set()
         no_ndc9 = no_appl = no_rxcui = 0
         for r in results:
             ndc9 = normalize_ndc9(r.get("product_ndc"))
@@ -204,17 +239,32 @@ class Builder:
             rxcuis = (r.get("openfda") or {}).get("rxcui") or []
             if not rxcuis:
                 no_rxcui += 1
-            prod_rows[ndc9] = (
+            product = (
                 ndc9, r.get("product_ndc"), appl, raw_appl or None,
                 r.get("marketing_category"), r.get("generic_name"),
                 r.get("brand_name"), r.get("dosage_form"),
                 "; ".join(r.get("route") or []),
-                json.dumps(r.get("active_ingredients") or []),
+                json.dumps(r.get("active_ingredients") or [], sort_keys=True),
                 r.get("labeler_name"), r.get("product_type"),
             )
+            # A normalized code can occur under conflicting labels. Avoid
+            # joining one label's RxCUIs or packages to another's application.
+            if ndc9 in prod_rows and prod_rows[ndc9][2:10] != product[2:10]:
+                conflicts.add(ndc9)
+            prod_rows[ndc9] = product
+            for package in _packages(r, ndc9):
+                key = package[0]
+                package_rows[key] = package if key not in package_rows else None
             for cui in rxcuis:
                 rx_rows.add((ndc9, str(cui)))
 
+        for ndc9 in conflicts:
+            del prod_rows[ndc9]
+        rx_rows = {edge for edge in rx_rows if edge[0] not in conflicts}
+        packages = [row for row in package_rows.values() if row and row[1] not in conflicts]
+        conn.executemany("INSERT INTO ndc_package VALUES (?,?,?,?)", packages)
+        self.stat("openfda_ndc", "unambiguous_packages", len(packages))
+        self.stat("openfda_ndc", "conflicting_ndc9", len(conflicts))
         conn.executemany(
             "INSERT OR REPLACE INTO ndc_product VALUES (" + ",".join("?" * 12) + ")",
             list(prod_rows.values()),
@@ -236,10 +286,10 @@ class Builder:
 
     # -- Purple Book -------------------------------------------------------
     def load_purple_book(self, conn):
-        if not PB_CSV.exists():
+        if not self.pb_csv.exists():
             self.stat("purple_book", "products_loaded", 0, note="file absent")
             return
-        with PB_CSV.open(encoding="utf-8-sig", errors="replace") as fh:
+        with self.pb_csv.open(encoding="utf-8-sig", errors="replace") as fh:
             raw = list(csv.reader(fh))
         # The monthly download prepends a short "changes" section with its own
         # header; the full cumulative extract follows the LAST header row.
@@ -277,9 +327,10 @@ class Builder:
                 (d.get("Ref. Product Proper Name") or "").strip(),
                 norm_key(d.get("Ref. Product Proper Name")),
                 (d.get("Ref. Product Proprietary Name") or "").strip(),
+                (d.get("Product Presentation") or "").strip(),
             ))
         conn.executemany(
-            "INSERT INTO pb_product VALUES (" + ",".join("?" * 19) + ")", rows
+            "INSERT INTO pb_product VALUES (" + ",".join("?" * 20) + ")", rows
         )
         n_inter = sum(1 for r in rows if r[8])
         n_bios = sum(1 for r in rows if r[9])
@@ -346,8 +397,13 @@ class Builder:
 
     def run(self):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
-        conn.executescript(SCHEMA)
+        self.stats = []
+        with closing(sqlite3.connect(str(self.db_path))) as conn, conn:
+            conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            self._load(conn)
+        return self.stats
+
+    def _load(self, conn):
         print("  loading Orange Book ...", flush=True)
         self.load_orange_book(conn)
         print("  loading openFDA NDC directory (large, ~30s) ...", flush=True)
@@ -356,11 +412,12 @@ class Builder:
         self.load_purple_book(conn)
         print("  joining RXCUI <-> Appl_No <-> NDC ...", flush=True)
         self.build_mapping(conn)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='nadac_acquisition_cost'").fetchone():
+            from subst_data.nadac import join_stats
+            self.stats.extend(join_stats(conn))
         conn.executemany(
             "INSERT INTO build_stat VALUES (?,?,?,?,?)", self.stats)
-        conn.commit()
-        conn.close()
-        return self.stats
 
 
 def main():

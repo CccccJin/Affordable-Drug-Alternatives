@@ -27,10 +27,11 @@ from subst_data.export_biologics import _grade_against_reference  # noqa: E402
 
 
 def product(proper_name_key, *, ref=None, interchangeable=False, biosimilar=False,
-            license_type=None, name="X"):
+            license_type=None, name="X", reference_name="Humira"):
     return {
         "proper_name_key": proper_name_key,
         "ref_proper_name_key": ref,
+        "ref_proprietary_name": reference_name if ref else "",
         "is_interchangeable": int(interchangeable),
         "is_biosimilar": int(biosimilar),
         "license_type": license_type or ("351(a)" if ref is None else "351(k)"),
@@ -74,17 +75,23 @@ class TestBiologicRelationship:
     def test_unrelated_products_have_no_relationship(self):
         assert biologic_relationship(HUMIRA, LIPITOR) is None
 
-    def test_the_suffix_is_what_separates_B5_from_A3(self):
-        """Guards the key structure the rules depend on.
+    def test_only_the_named_originator_is_a_reference(self):
+        semglee = product("INSULIN GLARGINE-YFGN", name="Semglee",
+                          ref="INSULIN GLARGINE", reference_name="Lantus",
+                          interchangeable=True)
+        lantus = product("INSULIN GLARGINE", name="Lantus")
+        assert biologic_relationship(semglee, lantus) == ("A", "A3")
+        for name in ("Basaglar", "Toujeo"):
+            other = product("INSULIN GLARGINE", name=name)
+            assert biologic_relationship(other, semglee) is None
+            assert biologic_relationship(semglee, other) is None
+        assert biologic_relationship({**semglee, "ref_proprietary_name": ""}, lantus) is None
 
-        Give two follow-ons the same proper_name_key — as a naive fixture
-        would — and the reference test matches between them, collapsing B5 into
-        A3. Real Purple Book rows never look like that.
-        """
+    def test_licence_and_named_reference_take_priority_over_the_suffix(self):
         naive_a = product("ADALIMUMAB", ref="ADALIMUMAB", interchangeable=True)
         naive_b = product("ADALIMUMAB", ref="ADALIMUMAB", biosimilar=True)
-        assert biologic_relationship(naive_a, naive_b) == ("A", "A3")
-        # …whereas with the suffixes FDA actually assigns:
+        assert biologic_relationship(naive_a, naive_b) == ("B", "B5")
+        assert biologic_relationship(naive_a, {**naive_b, "ref_proprietary_name": "Other"}) is None
         assert biologic_relationship(SIMLANDI, IDACIO) == ("B", "B5")
 
 
@@ -123,7 +130,7 @@ def test_the_exported_payload_records_where_B5_applies():
 
     payload = json.loads(path.read_text(encoding="utf-8"))
     for group in payload["groups"]:
-        followons = [m for m in group["mem"] if m["lt"].startswith("351(k)")]
+        followons = {m["b"] for m in group["mem"] if m["lt"].startswith("351(k)")}
         assert group["b5"] == (len(followons) > 1), (
             f"{group['i']} has {len(followons)} follow-ons but b5={group['b5']}"
         )
@@ -160,6 +167,17 @@ class TestBiologicSanityCheck:
         require_sanity_inputs()
         findings = check()["findings"]
         assert findings == [], f"{len(findings)} disagreement(s): {findings[:3]}"
+
+    def test_it_independently_checks_the_named_reference(self, tmp_path):
+        import json
+        from subst_data.biologic_sanity import check
+        require_sanity_inputs()
+        payload = json.loads(EXPORT_PATH.read_text())
+        group = next(g for g in payload["groups"] if g["i"] == "INSULIN GLARGINE")
+        group["ref"] = "Wrong originator"
+        tampered = tmp_path / "biologics.json"
+        tampered.write_text(json.dumps(payload))
+        assert any("Wrong originator" in message for message in check(tampered)["findings"])
 
     def test_it_notices_a_grade_the_rules_do_not_support(self, tmp_path):
         """Corrupt one grade and the check must say so."""

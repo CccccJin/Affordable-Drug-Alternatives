@@ -28,6 +28,9 @@ CREATE TABLE pb_product (
     ref_proper_name TEXT, ref_proper_name_key TEXT, ref_proprietary_name TEXT
 );
 CREATE TABLE ndc_product (ndc9 TEXT, appl_no TEXT, active_ingredients TEXT);
+CREATE TABLE ndc_package (ndc11 TEXT PRIMARY KEY, ndc9 TEXT, starts TEXT, ends TEXT);
+CREATE TABLE build_stat (section TEXT, metric TEXT, note TEXT);
+INSERT INTO build_stat VALUES ('nadac','as_of','2026-10-01');
 CREATE TABLE nadac_acquisition_cost (
     ndc9 TEXT, acquisition_cost REAL, pricing_unit TEXT, classification TEXT
 );
@@ -82,6 +85,24 @@ def conn():
          ("000040001", 1586.73, "ML", "B-BIO"),   # different unit
          ("000050001", 100.00, "EA", "B-BIO")],
     )
+    # Every comparable record has a presentation and a matching package.
+    connection.executescript("""
+        ALTER TABLE pb_product ADD COLUMN presentation TEXT DEFAULT 'Pre-Filled Syringe';
+        ALTER TABLE ndc_product ADD COLUMN brand_name TEXT;
+        ALTER TABLE ndc_product ADD COLUMN dosage_form TEXT DEFAULT 'INJECTION';
+        ALTER TABLE ndc_product ADD COLUMN route TEXT DEFAULT 'SUBCUTANEOUS';
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN ndc11 TEXT;
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN description TEXT;
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN effective_date TEXT DEFAULT '2026-10-01';
+        UPDATE ndc_product SET brand_name=(SELECT proprietary_name FROM pb_product
+            WHERE pb_product.appl_no = ndc_product.appl_no),
+            active_ingredients='[{"name":"ADALIMUMAB","strength":"40 mg/0.8 mL"}]';
+        UPDATE nadac_acquisition_cost SET ndc11=ndc9 || '01',
+            description=(SELECT brand_name FROM ndc_product np
+                         WHERE np.ndc9=nadac_acquisition_cost.ndc9) || ' 40 MG/0.8 ML SYRINGE';
+    """)
+    connection.execute("INSERT INTO ndc_package SELECT ndc11,ndc9,'2000-01-01','9999-12-31' "
+                       "FROM nadac_acquisition_cost")
     yield connection
     connection.close()
 
@@ -136,6 +157,54 @@ def test_a_family_with_no_followon_is_not_a_substitution(conn):
 def test_discontinued_products_are_excluded(conn):
     members = {m["t"] for m in only_group(build_payload(conn))["mem"]}
     assert "Withdrawn" not in members
+
+
+def test_only_the_named_reference_can_be_in_the_family(conn):
+    conn.execute("INSERT INTO pb_product VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,null)",
+                 product("BLA222222", "Other", "351(a)"))
+    conn.execute("INSERT INTO pb_product VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,null)",
+                 product("BLA333333", "Other-k", "351(k) Biosimilar",
+                         biosim=1, ref="Other"))
+    payload = build_payload(conn)
+    names = {g["ref"]: {m["t"] for m in g["mem"]} for g in payload["groups"]}
+    assert names == {"Humira": {"Humira", "Simlandi", "Idacio", "Hyrimoz"},
+                     "Other": {"Other", "Other-k"}}
+    assert len(payload["name_index"]["ADALIMUMAB"]) == 2
+    assert len(payload["name_index"]["OTHER-K"]) == 1
+
+
+def test_each_cost_is_specific_to_the_presentation_and_product(conn):
+    conn.execute("UPDATE pb_product SET strength='20MG/0.2ML' WHERE proprietary_name='Humira'")
+    family = only_group(build_payload(conn))
+    assert family["sav"] == []
+    assert next(m for m in family["mem"] if m["t"] == "Humira")["p"] is None
+    member = next(m for m in family["mem"] if m["t"] == "Simlandi")
+    assert (member["no"], member["ndc"], member["date"]) == ("001", "00002000101", "2026-10-01")
+
+
+def test_unverified_package_or_device_cannot_support_a_difference(conn):
+    conn.execute("UPDATE nadac_acquisition_cost SET description='HUMIRA 40MG/0.8ML PEN' "
+                 "WHERE ndc9='000010001'")
+    assert only_group(build_payload(conn))["sav"] == []
+    conn.execute("UPDATE nadac_acquisition_cost SET description='HUMIRA 40MG/0.8ML SYRINGE' "
+                 "WHERE ndc9='000010001'")
+    conn.execute("UPDATE ndc_product SET brand_name='Other' WHERE ndc9='000010001'")
+    assert only_group(build_payload(conn))["sav"] == []
+
+
+def test_package_match_cannot_use_a_different_ndc_under_the_same_product(conn):
+    conn.execute("DELETE FROM ndc_package WHERE ndc9='000010001'")
+    assert only_group(build_payload(conn))["sav"] == []
+
+
+def test_two_presentations_of_a_single_licence_do_not_trigger_b5(conn):
+    conn.execute("DELETE FROM pb_product WHERE proprietary_name NOT IN ('Humira','Simlandi')")
+    conn.execute("INSERT INTO pb_product SELECT * FROM pb_product WHERE proprietary_name='Simlandi'")
+    conn.execute("UPDATE pb_product SET product_no='002', strength='20MG/0.2ML' WHERE rowid=3")
+    group = only_group(build_payload(conn))
+    assert len(group["mem"]) == 3
+    assert not group["b5"]
+    assert sum(m["p"] is not None for m in group["mem"]) == 2
 
 
 def test_the_index_opens_on_a_brand_name(conn):

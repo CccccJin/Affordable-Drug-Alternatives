@@ -41,10 +41,12 @@ from pathlib import Path
 
 try:
     from .grade import catalogue_payload
+    from .nadac import NADAC_DISCLAIMER
 except ImportError:                                   # direct script execution
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from subst_data.grade import catalogue_payload
+    from subst_data.nadac import NADAC_DISCLAIMER
 
 CACHE = Path(__file__).resolve().parent / "cache"
 ATC_PKL = CACHE / "ingredient_atc.pkl"
@@ -80,6 +82,8 @@ def class_names(codes, backend=None) -> dict[str, str]:
             if concepts and concepts[0].get("className"):
                 names[code] = concepts[0]["className"]
         except Exception:
+            if getattr(backend, "strict", False):
+                raise
             # A missing name costs the reader a label, not the relation.
             continue
     return names
@@ -93,18 +97,13 @@ def ingredient_acquisition_costs(conn) -> dict[str, dict]:
     the most surveyed products.
     """
     by_unit: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    # Same join `export_frontend.py` uses, so the figures on the two pages
-    # cannot disagree: an Orange Book application reaches its surveyed price
-    # through the NDC directory.
-    for row in conn.execute(
-        "SELECT ob.ingredient AS ingredient, n.acquisition_cost AS p, "
-        "       n.pricing_unit AS u "
-        "FROM ob_product ob "
-        "JOIN ndc_product np ON np.appl_no = ob.appl_no "
-        "JOIN nadac_acquisition_cost n ON n.ndc9 = np.ndc9 "
-        "WHERE n.acquisition_cost IS NOT NULL AND n.pricing_unit IS NOT NULL"
-    ):
-        by_unit[row["ingredient"]][row["u"]].append(row["p"])
+    from subst_data.product_costs import product_quotes
+
+    names = {(r["appl_no"], r["product_no"]): r["ingredient"]
+             for r in conn.execute("SELECT appl_no, product_no, ingredient FROM ob_product")}
+    for key, rows in product_quotes(conn).items():
+        for row in rows:
+            by_unit[names[key]][row["pricing_unit"]].append(row["acquisition_cost"])
 
     out: dict[str, dict] = {}
     for ingredient, units in by_unit.items():
@@ -113,7 +112,7 @@ def ingredient_acquisition_costs(conn) -> dict[str, dict]:
         # an ingredient with one price of each that put a per-millilitre figure
         # in as an oral product's range. The tie-break is arbitrary either way;
         # what matters is that it is fixed and that the two units never pool.
-        unit, prices = max(units.items(), key=lambda kv: (len(kv[1]), -ord(kv[0][0])))
+        unit, prices = min(units.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         if not prices:
             continue
         out[ingredient] = {
@@ -176,6 +175,7 @@ def build(atc_path: Path | None = None, db_path: Path | None = None,
             # This panel is one rule. Naming it, and carrying its catalogue
             # entry, replaces the sentence this export used to restate -- a
             # second copy of what `grade.py` says about C2, free to drift.
+            "cost_disclaimer": NADAC_DISCLAIMER,
             "rule": "C2",
             "rules": catalogue_payload(["C2"]),
             # Every figure behind these counts is NADAC. This module computes
@@ -199,13 +199,17 @@ def build(atc_path: Path | None = None, db_path: Path | None = None,
 
 
 def main(output: Path | None = None) -> Path:
-    payload = build()
     out = Path(output or OUT)
+    if out.resolve() == OUT.resolve():
+        from refresh_extracts import refresh
+        refresh(offline=CACHE)
+        return OUT
+    payload = build()
     out.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     cov = payload["meta"]["coverage"]
     print(f"Wrote {out}")
     print(f"  {cov['classes']} ATC level-4 classes, {cov['named']} named, "
-          f"{cov['with_acquisition_cost']} with at least one surveyed price")
+          f"{cov['with_acquisition_cost']} with at least one acquisition cost")
     return out
 
 

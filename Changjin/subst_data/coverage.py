@@ -19,9 +19,11 @@ from datetime import date
 from pathlib import Path
 
 try:
+    from .nadac import NADAC_DISCLAIMER
     from .grade import DB_PATH, TE_EQUIVALENT_PREFIXES, te_subgroups
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from subst_data.nadac import NADAC_DISCLAIMER
     from subst_data.grade import DB_PATH, TE_EQUIVALENT_PREFIXES, te_subgroups
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "COVERAGE_REPORT.md"
@@ -156,11 +158,12 @@ class Report:
         ]:
             v = self.stat("openfda_ndc", metric)
             self.w(f"| {label} | {v:,} | {pct(v, read)} |")
-        dup = read - self.stat("openfda_ndc", "ndc_normalised")
-        self.w(f"| collapsed to an existing 9-digit NDC | {dup:,} | {pct(dup, read)} |")
         self.w()
-        self.w("The last row is deduplication, not loss: several package-level listings "
-               "share one labeler+product code, which is the level the join runs at.")
+        conflicts = self.stat("openfda_ndc", "conflicting_ndc9")
+        retained = self.stat("openfda_ndc", "ndc_normalised")
+        self.w(f"Retained **{retained:,}** distinct 9-digit codes. Excluded **{conflicts:,}** "
+               "codes with conflicting listings. Multiple listings for one code can contribute "
+               "different package numbers.")
         self.w()
         self.w("### 2.3 Coverage seen from the Orange Book side")
         self.w()
@@ -377,17 +380,15 @@ class Report:
                 "WHERE type='table' AND name='nadac_acquisition_cost'"
         ).fetchone():
             return
-        self.w("## 6. Price data coverage (CMS NADAC)")
+        self.w("## 6. Pharmacy acquisition cost coverage (CMS NADAC)")
         self.w()
-        self.w("> **NADAC is a pharmacy ACQUISITION cost.** It is what pharmacies pay "
-               "wholesalers, surveyed by CMS. It is not a patient copay, not a cash "
-               "price and not a reimbursement rate.")
+        self.w(f"> {NADAC_DISCLAIMER}")
         self.w()
         read = self.stat("nadac", "rows_read")
         ndc11 = self.stat("nadac", "distinct_ndc11")
-        self.w(f"Loaded **{read:,}** weekly price rows covering **{ndc11:,}** distinct "
-               f"NDCs ({self.note('nadac', 'price_as_of')}). The yearly file is an "
-               "archive of weekly surveys, so only the newest row per NDC is kept.")
+        self.w(f"The annual file contains **{read:,}** rows across weekly surveys. Only the survey "
+               f"dated **{self.note('nadac', 'as_of')}** contributes amounts. It contains "
+               f"**{ndc11:,}** distinct package NDCs after validation.")
         self.w()
         self.w("| Classification | NDCs | Share |")
         self.w("|---|---:|---:|")
@@ -400,8 +401,8 @@ class Report:
         self.w("### 6.1 Join hit rate against the layer-2 NDC mapping")
         self.w()
         total = self.stat("nadac_join", "nadac_distinct_ndc9")
-        self.w("Prices join to the substitutability data through the same 9-digit NDC "
-               "key the identifier mapping is built on:")
+        self.w("This first table measures 9-digit product-code overlap. An application hit "
+               "alone cannot establish a TE rating or a comparable amount.")
         self.w()
         self.w("| Join step | NDCs | Hit rate |")
         self.w("|---|---:|---:|")
@@ -415,53 +416,42 @@ class Report:
             self.w(f"| {label} | {v:,} | {pct(v, total)} |")
         self.w()
         hit = self.stat("nadac_join", "matched_openfda_ndc")
-        ob = self.stat("nadac_join", "matched_to_orange_book")
-        self.w(f"**Join hit rate: {pct(hit, total)}** into the NDC directory and "
-               f"**{pct(ob, total)}** all the way to a therapeutic-equivalence rating "
-               f"(of {total:,} distinct NADAC NDCs).")
+        self.w(f"Of {total:,} distinct 9-digit NADAC codes, {pct(hit, total)} reach the directory.")
         self.w()
-        rx_total = self.stat("nadac_join", "orange_book_rxcui_total")
-        rx_priced = self.stat("nadac_join", "orange_book_rxcui_with_price")
-        self.w("Read the other way — the direction that limits what can actually be "
-               "priced:")
+        from subst_data.nadac import PACKAGE_JOIN
+        from subst_data.product_costs import product_quotes
+        exact = self.conn.execute(
+            "SELECT count(*) FROM nadac_acquisition_cost n " + PACKAGE_JOIN
+        ).fetchone()[0]
+        self.w(f"**{exact:,} of {ndc11:,}** 11-digit package NDCs ({pct(exact, ndc11)}) "
+               "match a non-sample openFDA package in its listing window on the survey date. "
+               "The application, active ingredient, brand, dosage form, route, strength and "
+               "pricing unit still need verification before a product can carry an amount.")
         self.w()
-        self.w("| Metric | Count | Share |")
-        self.w("|---|---:|---:|")
-        self.w(f"| RXCUIs reaching an Orange Book product | {rx_total:,} | 100% |")
-        self.w(f"| …that also carry a NADAC price | {rx_priced:,} | {pct(rx_priced, rx_total)} |")
-        self.w(f"| …with no price | {rx_total - rx_priced:,} | "
-               f"{pct(rx_total - rx_priced, rx_total)} |")
+        quotes = product_quotes(self.conn)
+        totals, verified = collections.Counter(), collections.Counter()
+        for app, no, route in self.conn.execute(
+                "SELECT appl_no, product_no, route FROM ob_product WHERE mkt_type='RX'"):
+            totals[route] += 1
+            verified[route] += int((app, no) in quotes)
+        self.w(f"Verified acquisition costs cover {sum(verified.values()):,} of "
+               f"{sum(totals.values()):,} marketed Orange Book RX products. "
+               "The seven most frequent routes are shown below.")
         self.w()
-        self.w("CMS surveys **retail-pharmacy** acquisition costs, which shapes where "
-               "the gap falls. Marketed Orange Book products, by route:")
-        self.w()
-        route_rows = self.conn.execute("""
-            SELECT o.route,
-                   COUNT(DISTINCT CASE WHEN o.appl_no IN (
-                       SELECT m.appl_no FROM map_rxcui_appl m
-                       JOIN nadac_acquisition_cost n ON n.ndc9 = m.ndc9)
-                     THEN o.appl_no || '/' || o.product_no END) AS priced,
-                   COUNT(DISTINCT o.appl_no || '/' || o.product_no) AS total
-            FROM ob_product o WHERE o.mkt_type = 'RX'
-            GROUP BY o.route HAVING total > 200 ORDER BY total DESC LIMIT 7""").fetchall()
-        self.w("| Route | Marketed products | With a NADAC price | Unpriced |")
+        self.w("| Route | Marketed products | Verified amount | No verified amount |")
         self.w("|---|---:|---:|---:|")
-        for r in route_rows:
-            unp = r["total"] - r["priced"]
-            self.w(f"| {r['route'].title()} | {r['total']:,} | {r['priced']:,} "
-                   f"({pct(r['priced'], r['total'])}) | {pct(unp, r['total'])} |")
+        for route, count in totals.most_common(7):
+            n = verified[route]
+            self.w(f"| {route.title()} | {count:,} | {n:,} ({pct(n, count)}) | {pct(count - n, count)} |")
         self.w()
-        self.w("Parenteral products are disproportionately missing — they are "
-               "clinician-administered and largely bypass the retail channel NADAC "
-               "surveys. But the largest *absolute* unpriced group is oral, which is "
-               "not explained by route: those are low-volume, recently launched or "
-               "withdrawn products CMS has not surveyed. Neither case is a join "
-               "failure; the price genuinely does not exist in NADAC.")
+        self.w("Gaps include missing surveys, unmatched presentations and ambiguous mappings. "
+               "Products with multiple active ingredients are excluded from these amounts. "
+               "A comparison also requires two compatible products with verified amounts.")
         self.w()
         self.w("### 6.2 Unit normalisation")
         self.w()
-        self.w("NADAC prices a *unit*, and the unit varies by product, so raw prices "
-               "are not comparable across pack sizes or formulations:")
+        self.w("NADAC reports pharmacy acquisition costs per pricing unit. "
+               "Amounts with different units cannot be subtracted.")
         self.w()
         rows = self.conn.execute(
             "SELECT pricing_unit, COUNT(*) n FROM nadac_acquisition_cost GROUP BY pricing_unit "
@@ -475,12 +465,8 @@ class Report:
             self.w(f"| `{r['pricing_unit']}` | {r['n']:,} | "
                    f"{meaning.get(r['pricing_unit'], '')} |")
         self.w()
-        self.w("`price_compare.py` reports **cost per unit** (comparable within a "
-               "grade-A group, since group membership already fixes strength and "
-               "dosage form) and **cost per mg of active ingredient** (needed to "
-               "compare across strengths). Where a strength cannot be expressed in the "
-               "priced unit — a patch dosed `4.6 mg/24h` has no mg-per-gram meaning — "
-               "the per-mg figure is `None` rather than a guess.")
+        self.w("`price_compare.py` reports per-unit acquisition costs for selected packages. "
+               "A per-mg figure is omitted when the labelled strength cannot be converted safely.")
         self.w()
 
     def limitations(self):
@@ -497,13 +483,11 @@ class Report:
                "therapeutic-interchange case (atorvastatin vs simvastatin, both `C10AA`) "
                "sits one level up and is implemented as rule `C2`. Both are reported "
                "separately so neither is conflated with the other.")
-        self.w("2. **NDC join granularity.** Products join at the 9-digit labeler+product "
-               "code. Package-level distinctions are deliberately discarded; they do not "
-               "affect therapeutic equivalence.")
-        self.w("3. **Strength parsing.** Strengths are compared after folding mass units to "
-               "milligrams. Where either side's strength text cannot be parsed, the verdict "
-               "is still returned but marked `confidence: medium` with an explicit caveat "
-               "rather than silently assuming a match.")
+        self.w("2. **NDC join granularity.** Product mapping uses the 9-digit labeler and "
+               "product code. Acquisition costs require the full 11-digit package code.")
+        self.w("3. **Strength parsing.** A matching mass alone may be insufficient. "
+               "The adjudicator checks the original Orange Book strength, form and route "
+               "and checks explicit RxNorm fill volumes when provided.")
         self.w("4. **State law is out of scope.** Grade A reflects the *federal* "
                "determination. Actual pharmacy substitution is governed by state statute, "
                "which the module does not model.")
@@ -522,7 +506,7 @@ class Report:
         self.adjudicability(sample)
         self.nadac()
         self.limitations()
-        return "\n".join(self.lines) + "\n"
+        return "\n".join(self.lines).rstrip() + "\n"
 
 
 def main(output: str | Path | None = None, db_path: Path | None = None) -> Path:

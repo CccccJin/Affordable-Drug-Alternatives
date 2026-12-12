@@ -110,6 +110,7 @@ export function ScrollNarrative({ onEnterWorkspace }: ScrollNarrativeProps) {
               <div className="pill-eyebrow"><span className="pill-dot" /> {String(index + 1).padStart(2, '0')} / {chapter.name}</div>
               <h2>{chapter.title}</h2><p>{chapter.copy}</p>
               {(index === 0 || index === 4) && <button className="pill-action" type="button" onClick={enter}>Explore Compounds <span aria-hidden="true">↗</span></button>}
+              {(index === 0 || index === 4) && <Link className="pill-text-link pill-fda" to="/alternatives">Look up FDA products <span aria-hidden="true">↗</span></Link>}
               {index === 1 && active === 1 && <div className="pill-structure"><Suspense fallback={<span>Drawing structure...</span>}><Molecule smiles="CC(=O)OC1=CC=CC=C1C(=O)O" width={180} height={95} label="Aspirin" /></Suspense><span>ASPIRIN<br />RDKit structure from SMILES</span></div>}
               {index === 2 && <Link className="pill-text-link" to="/results?query=Aspirin&type=name" tabIndex={active === index ? 0 : -1}>Explore the aspirin neighborhood <span aria-hidden="true">↗</span></Link>}
               {index === 3 && <div className="pill-property-labels"><span>STRUCTURE</span><span>MW</span><span>logP</span><span>SIMILARITY</span></div>}

@@ -90,7 +90,7 @@ export const AtcClassPanel: React.FC<{
           A pharmacist may not substitute between these.
         </Typography>
         <Typography variant="body2">
-          The products below share a WHO chemical subgroup with {queryName}.
+          WHO chemical subgroup records for {queryName}.
           {entry ? ` ${entry.meaning}` : ''} Nothing here says any of them would
           work for a particular person, or that a cheaper one is a reasonable
           choice.
@@ -138,7 +138,7 @@ export const AtcClassPanel: React.FC<{
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 {atc.members.length} substance{atc.members.length === 1 ? '' : 's'},
-                {' '}{atc.pricedMembers} with a surveyed price
+                {' '}{atc.pricedMembers} with a verified NADAC amount
               </Typography>
             </Box>
           </AccordionSummary>
@@ -172,10 +172,9 @@ export const AtcClassPanel: React.FC<{
             </TableContainer>
 
             <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block' }}>
-              Ranges span every surveyed product for that substance in one pricing
-              unit, across all strengths, so a wide range usually reflects the
-              strengths rather than a choice between two products. Listed
-              alphabetically; the order carries no recommendation.
+              Ranges include matched NADAC packages for a substance in one pricing
+              unit, across all strengths. Substances are listed alphabetically and
+              the order carries no recommendation.
             </Typography>
           </AccordionDetails>
         </Accordion>

@@ -17,6 +17,7 @@ import {
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { BiologicFamily, BiologicMember } from '../../types/api';
+import { productId } from './groups';
 import { formatAmount, monoCell, numberCell } from './format';
 
 /**
@@ -45,15 +46,19 @@ import { formatAmount, monoCell, numberCell } from './format';
  * assert nothing about each other.
  */
 const relationshipChip = (member: BiologicMember, reference: string | null) => {
-  const against = reference ?? 'the reference product';
+  const against = reference;
 
   if (member.grade === 'reference') {
     return <Chip label="Reference product" size="small" variant="outlined" />;
   }
+  if (!reference || member.referenceProduct !== reference || !member.rule ||
+      member.grade === 'unverified') {
+    return <Chip label="Reference unverified" size="small" variant="outlined" />;
+  }
   if (member.grade === 'A') {
     return (
       <Chip
-        label={`Interchangeable with ${against}`}
+        label={`A3 · Interchangeable with ${against}`}
         size="small"
         color="success"
         sx={{ fontWeight: 600 }}
@@ -62,7 +67,7 @@ const relationshipChip = (member: BiologicMember, reference: string | null) => {
   }
   return (
     <Chip
-      label={`Biosimilar to ${against}`}
+      label={`B4 · Biosimilar to ${against}`}
       size="small"
       color="warning"
       variant="outlined"
@@ -78,28 +83,22 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
         {family.molecule}
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        {family.memberCount} licensed product{family.memberCount === 1 ? '' : 's'}
+        {family.memberCount} licensed presentation{family.memberCount === 1 ? '' : 's'}
       </Typography>
     </Box>
 
     <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-      Biologics are licensed under the Public Health Service Act and appear in the
-      Purple Book, not the Orange Book. A follow-on licensed under 351(k) is a
-      <strong> biosimilar</strong>; FDA may additionally find it
-      <strong> interchangeable</strong>, which is the only finding that permits
-      substitution without contacting the prescriber. Interchangeability is
-      determined against the reference product only — never between two follow-ons.
+      Each FDA finding applies to the named reference product only. Review the
+      specific presentation with a pharmacist or prescriber.
     </Typography>
 
     {family.savings.map(saving => (
-      <Typography key={saving.pricingUnit} variant="body2" sx={{ mb: 1 }}>
+      <Typography key={saving.fromNdc} variant="body2" sx={{ mb: 1 }}>
+        {saving.rule} · {saving.strength} · {saving.device} ·{' '}
         <strong>{saving.fromName}</strong> ${formatAmount(saving.fromPrice)} →{' '}
         <strong>{saving.toName}</strong> ${formatAmount(saving.toPrice)} per{' '}
         {saving.pricingUnit} — <strong>{saving.savingPercent.toFixed(1)}%</strong>{' '}
-        lower published acquisition cost.{' '}
-        {saving.grade === 'A'
-          ? 'The cheaper product is interchangeable.'
-          : 'The cheaper product is a biosimilar without an interchangeability determination.'}
+        lower published pharmacy acquisition cost per {saving.pricingUnit}.
       </Typography>
     ))}
 
@@ -108,7 +107,7 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
         <TableHead>
           <TableRow>
             <TableCell>Product</TableCell>
-            <TableCell>Applicant</TableCell>
+            <TableCell>Presentation</TableCell>
             <TableCell>
               {family.referenceProduct
                 ? `Relationship to ${family.referenceProduct}`
@@ -121,11 +120,17 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
         <TableBody>
           {family.members.map(member => (
             <TableRow
-              key={`${member.blaNumber}-${member.applicationNumber}-${member.pricingUnit ?? 'x'}`}
+              key={productId(member)}
               sx={member.grade === 'reference' ? { bgcolor: 'action.hover' } : undefined}
             >
-              <TableCell>{member.tradeName}</TableCell>
-              <TableCell>{member.applicant}</TableCell>
+              <TableCell>{member.tradeName}
+                <Typography variant="caption" display="block">{productId(member)}</Typography>
+              </TableCell>
+              <TableCell>{member.strength}
+                <Typography variant="caption" display="block">
+                  {member.dosageForm} · {member.route} · {member.device}
+                </Typography>
+              </TableCell>
               <TableCell>{relationshipChip(member, family.referenceProduct)}</TableCell>
               <TableCell sx={numberCell}>{formatAmount(member.acquisitionCost)}</TableCell>
               <TableCell>{member.pricingUnit ?? '—'}</TableCell>
@@ -138,11 +143,8 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
     {family.followOnsUndetermined && (
       <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
         <Typography variant="body2">
-          Each product above is rated against{' '}
-          <strong>{family.referenceProduct ?? 'the reference product'}</strong> only.
-          FDA has made <strong>no determination between them</strong>, so swapping one
-          follow-on for another is not covered by any rating on this page — however
-          interchangeable each is with the reference.
+          <strong>B5</strong> · FDA has made no interchangeability determination between
+          the different follow-on licences for {family.referenceProduct}.
         </Typography>
       </Alert>
     )}
@@ -160,17 +162,20 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
           {family.members.map(member => (
             <Box
               component="li"
-              key={`${member.blaNumber}-${member.applicationNumber}-${member.pricingUnit ?? 'x'}`}
+              key={productId(member)}
               sx={{ mb: 0.5 }}
             >
-              {`purplebook.csv : BLA${member.blaNumber} · ${member.licenseType}`}
+              {`purplebook.csv · ${productId(member)} · ${member.tradeName} · ${member.applicant} · ${member.licenseType}`}
+              {member.ndc && ` · NDC ${member.ndc} · NADAC effective ${member.effectiveDate}`}
               {member.referenceProduct ? ` · ref ${member.referenceProduct}` : ''}
               {member.rule ? ` · rule ${member.rule}` : ''}
             </Box>
           ))}
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-          Verify at the FDA Purple Book using the BLA number above.
+          <a href="https://purplebooksearch.fda.gov/downloads" target="_blank" rel="noreferrer">
+            FDA Purple Book source files
+          </a>
         </Typography>
       </AccordionDetails>
     </Accordion>

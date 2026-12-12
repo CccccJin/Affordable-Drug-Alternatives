@@ -1,17 +1,17 @@
-# 💊 Affordable Drug Alternatives: A Comparative Analysis
+# Affordable Drug Alternatives
 
-A summary comparing originator drugs with their lower-cost alternatives for key medical conditions.
+[Open the website](https://cccccjin.github.io/Affordable-Drug-Alternatives/) · [Use and test the frontend](Changjin/frontend/README.md) · [Rebuild the data](Changjin/README.md#regulatory-data-release)
 
-## Static Chemical Similarity Demo
+- [FDA products](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?drug=Lipitor%2020%20mg) lets you choose a specific application and product, check its relationship to a second product and download the supporting records. Verified CMS NADAC amounts describe pharmacy acquisition costs. They cannot predict the amount a patient pays.
+- [ATC lookup](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=atc&drug=C10AA) shows a chemical subgroup. A shared class or a high structural similarity score does not establish therapeutic equivalence.
+- [Batch review](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=review) checks a list of public product IDs locally and compares previous snapshots. Keep patient information out of the tool.
+- [Structure search](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/search) explores compounds from ChEMBL in the browser.
 
-This repository also includes a static GitHub Pages demo for preprocessed compound similarity exploration:
+These tools are for research and source verification. Consult a pharmacist or prescriber before changing treatment. See the [domain glossary](CONTEXT.md), [release checks and limits](docs/research/2026-12-12-implementation.md) and [MedGemma 2 assessment](docs/research/medgemma-2.md).
 
-- Frontend source: `Changjin/frontend/`
-- Static data: `Changjin/frontend/public/data/`
-- Deployment: GitHub Actions builds `Changjin/frontend/dist`
-- Published URL: `https://cccccjin.github.io/Affordable-Drug-Alternatives/`
+## Archived comparative studies
 
----
+The original project studies below use historical estimates, different cost definitions and separate clinical assumptions. They are retained for research history. The website does not use them to determine FDA relationships, recommend treatment or calculate patient expenses.
 
 <details>
 <summary>🧠 <strong>Treatment-Resistant Depression (TRD):</strong> Esketamine vs. Ketamine</strong></summary>

@@ -1,8 +1,43 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// https://vite.dev/config/
+const compoundSha = createHash('sha256')
+  .update(readFileSync(new URL('./public/data/compounds.json', import.meta.url))).digest('hex')
+if (JSON.parse(readFileSync(new URL('./public/data/synonyms.json', import.meta.url), 'utf8')).compounds_sha256 !== compoundSha) {
+  throw new Error('Run python select_demo_compounds.py --synonyms-only after changing the compound corpus.')
+}
+
+const digest = createHash('sha256')
+for (const file of ['compounds.json', 'fingerprints.bin', 'metadata.json', 'descriptors.json', 'synonyms.json']) {
+  digest.update(readFileSync(new URL('./public/data/' + file, import.meta.url)))
+}
+const snapshots = ['substitutability.json', 'biologics.json', 'atc_classes.json'].map(file =>
+  JSON.parse(readFileSync(new URL('./public/data/' + file, import.meta.url), 'utf8')).meta.snapshot
+)
+if (!snapshots[0] || new Set(snapshots).size !== 1) {
+  throw new Error('Inconsistent FDA/CMS data. Run python refresh_extracts.py in Changjin.')
+}
+
 export default defineConfig({
   base: './',
+  define: {
+    __COMPOUNDS_SHA__: JSON.stringify(compoundSha),
+    __CORPUS_VERSION__: JSON.stringify(digest.digest('hex').slice(0, 16)),
+    __DATA_SNAPSHOT__: JSON.stringify(snapshots[0]),
+  },
+  // Keep the shared runtime cacheable across data releases. The WebGL
+  // renderer and its math library stay behind the existing lazy import.
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/three/build/three.core.js')) return 'three-core'
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react'
+        },
+      },
+    },
+  },
   plugins: [react()],
 })

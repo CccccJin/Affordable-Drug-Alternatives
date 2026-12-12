@@ -12,7 +12,28 @@ Two things share this directory, and it matters which one you want:
   deployed anywhere; the frontend does not call it.
 
 Anything below documents the Python side unless it says otherwise. For the
-frontend see `frontend/README.md`.
+frontend see [the frontend guide](frontend/README.md).
+
+## Regulatory data release
+
+The committed files under `frontend/public/data/` suffice for the website and clean-checkout tests. Refresh the FDA, CMS and RxNav extracts together. A full refresh also needs the original ChEMBL export at `../chembl_export.csv` for the ingredient-to-structure mapping. Use Python 3.11+ with RDKit. Keep the downloaded source files and local databases in the ignored `subst_data/cache/` directory.
+
+```sh
+# From Changjin/
+python refresh_extracts.py
+python check_data_freshness.py
+python price_compare.py biologic-sanity
+python substitutability.py coverage
+python -m pytest tests/ -q
+```
+
+The refresh downloads new Orange Book, Purple Book, openFDA NDC and NADAC files. It resolves ATC records through RxNav and may take some time on a cold cache. A temporary build checks the FDA records, NDC packages, acquisition costs, metadata and cross-file consistency before replacing the working files. The separate RxNorm adjudicator cache is not a substitute for the ATC release cache.
+
+- To replay a complete local download, run `python refresh_extracts.py --offline` or supply a source directory after `--offline`. Include the original archives, extracted files and `rxnav_atc.sqlite` with their original timestamps. The three `price_compare.py export*` commands also rebuild the entire linked release from cache.
+- Check the dates reported by `check_data_freshness.py`. Review sources at 60 days. At 90 days, the freshness check fails. A fresh build date cannot make old inputs current. Monthly Purple Book files use the first of the stated month as a conservative date.
+- To refresh the separate panel of named RxCUI checks, run `python price_compare.py sanity`. This can use the RxNav network service when a concept is absent locally. Keep prior evaluation manifests if comparing releases.
+- For an unchanged structural corpus, `python select_demo_compounds.py --synonyms-only` regenerates just the name aliases from the matching ChEMBL export. A new corpus also needs aligned descriptors and a new `fingerprints.bin` from `python export_demo_fingerprints.py`.
+- Review all three regulatory extracts and their shared snapshot ID before publishing. The [release notes](../docs/research/2026-12-12-implementation.md) explain the coverage denominators and limits. The local rebuild does not publish the site.
 
 ## Core Technology Stack
 
@@ -41,6 +62,7 @@ The project's code structure follows the principle of separation of concerns, or
 | `database_schema.py`             | Export DB schema to `chembl35_schema_with_desc.xlsx`             |
 | `fingerprint_index.py`           | In-memory fingerprint index; the scan `/search` runs against    |
 | `verify_fingerprints.py`         | Gate for the hex→binary migration (bit, score and rank identity)|
+| `refresh_extracts.py`            | Refresh and validate the three linked static data files         |
 | `check_data_freshness.py`        | Ages the FDA/CMS extracts; used by CI                            |
 | `select_demo_compounds.py`       | Choose the compounds the static frontend ships                   |
 | `export_demo_fingerprints.py`    | Write `fingerprints.bin` for in-browser similarity               |

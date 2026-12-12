@@ -21,7 +21,9 @@ Exits 1 when any extract is past the threshold, so CI can branch on it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import os
 import sys
 from datetime import date
@@ -33,40 +35,63 @@ DATA = Path(__file__).resolve().parent / "frontend" / "public" / "data"
 #: what counts as stale.
 STALE_DAYS = 90
 
-EXTRACTS = [
-    ("Orange Book + NADAC", "substitutability.json",
-     "python substitutability.py fetch && python substitutability.py build && "
-     "python price_compare.py fetch && python price_compare.py build && "
-     "python price_compare.py export"),
-    ("Purple Book", "biologics.json",
-     "python price_compare.py export-biologics"),
-]
+EXTRACTS = {
+    "substitutability.json": ("Orange Book", ("orange_book", "openfda_ndc", "nadac")),
+    "biologics.json": ("Purple Book", ("purple_book", "openfda_ndc", "nadac")),
+    "atc_classes.json": ("ATC", ("rxnav", "orange_book", "openfda_ndc", "nadac")),
+}
+REBUILD = "python refresh_extracts.py"
 
 
-def age_of(path: Path, today: date) -> tuple[str, int] | None:
-    """(generated date, age in days), or None when the file is absent."""
-    if not path.exists():
-        return None
-    generated = json.loads(path.read_text(encoding="utf-8"))["meta"]["generated"]
-    return generated, (today - date.fromisoformat(generated)).days
+def snapshot_id(data: dict) -> str:
+    """Bind the release to its provenance, products, lookup indexes and rules."""
+    digest = hashlib.sha256()
+    for filename in EXTRACTS:
+        item = data[filename]
+        meta = {k: v for k, v in item["meta"].items() if k not in {"snapshot", "generated"}}
+        digest.update(json.dumps({**item, "meta": meta}, sort_keys=True).encode())
+    return digest.hexdigest()[:16]
 
 
 def check(today: date | None = None, data_dir: Path | None = None) -> list[dict]:
+    """Fail closed on missing source versions, clock errors and partial releases."""
     today = today or date.today()
-    directory = data_dir or DATA
-
     report = []
-    for label, filename, rebuild in EXTRACTS:
-        result = age_of(directory / filename, today)
-        if result is None:
-            report.append({"label": label, "file": filename, "generated": None,
-                           "days": None, "stale": True, "rebuild": rebuild,
-                           "note": "missing"})
-            continue
-        generated, days = result
-        report.append({"label": label, "file": filename, "generated": generated,
-                       "days": days, "stale": days >= STALE_DAYS,
-                       "rebuild": rebuild, "note": ""})
+    snapshots, data = set(), {}
+    for filename, (label, required) in EXTRACTS.items():
+        path = (data_dir or DATA) / filename
+        item = {"label": label, "file": filename, "generated": None, "days": None,
+                "stale": True, "rebuild": REBUILD, "note": ""}
+        report.append(item)
+        try:
+            data[filename] = json.loads(path.read_text(encoding="utf-8"))
+            meta = data[filename]["meta"]
+            generated = date.fromisoformat(meta["generated"])
+            versions = {k: date.fromisoformat(meta["sources"][k]["date"]) for k in required}
+            for k in required:
+                source = meta["sources"][k]
+                retrieved = date.fromisoformat(source["retrieved"])
+                if (not versions[k] <= retrieved <= generated
+                        or not re.fullmatch("[a-f0-9]{64}", source["sha256"])):
+                    raise ValueError("invalid source provenance")
+            if (not meta["snapshot"] or generated > today or max(versions.values()) > generated):
+                raise ValueError("invalid date or snapshot")
+            snapshots.add(meta["snapshot"])
+            oldest = min(versions, key=versions.get)
+            days = (today - versions[oldest]).days
+            item.update(generated=generated.isoformat(), days=days, stale=days >= STALE_DAYS,
+                        note=f"{oldest} {versions[oldest]}")
+        except FileNotFoundError:
+            item["note"] = "missing"
+        except (ValueError, KeyError, TypeError):
+            item["note"] = "invalid or missing source provenance"
+    if len(snapshots) > 1:
+        for item in report:
+            if item["days"] is not None:
+                item.update(stale=True, note="mixed snapshots")
+    elif not any(r["stale"] for r in report) and snapshot_id(data) not in snapshots:
+        for item in report:
+            item.update(stale=True, note="extract content changed since release")
     return report
 
 
@@ -80,33 +105,19 @@ def main(argv=None) -> int:
     stale = [row for row in report if row["stale"]]
 
     for row in report:
-        if row["note"] == "missing":
-            print(f"MISSING  {row['label']:24} {row['file']}")
-        else:
-            mark = "STALE " if row["stale"] else "ok    "
-            print(f"{mark}   {row['label']:24} generated {row['generated']} "
-                  f"({row['days']} days ago)")
+        mark = "STALE" if row["stale"] else ("review" if row["days"] >= 60 else "ok")
+        elapsed = "" if row["days"] is None else f" ({row['days']} days)"
+        print(f"{mark:6} {row['label']:15} {row['note']}{elapsed}")
 
     if not stale:
+        if any(row["days"] >= 60 for row in report):
+            print("Review sources aged 60 days or more before the next monthly check.")
         print(f"\nAll extracts are under {STALE_DAYS} days old.")
         return 0
 
-    lines = [
-        f"{len(stale)} extract(s) past the {STALE_DAYS}-day threshold. "
-        "CMS republishes NADAC weekly and FDA revises the Orange and Purple "
-        "Books monthly, so the site is quoting prices and ratings that no "
-        "longer reflect either.",
-        "",
-        "Rebuild from `Changjin/`:",
-        "",
-    ]
-    for row in stale:
-        detail = ("file is missing" if row["note"] == "missing"
-                  else f"{row['days']} days old")
-        lines.append(f"- **{row['label']}** ({detail})")
-        lines.append(f"  ```")
-        lines.append(f"  {row['rebuild']}")
-        lines.append(f"  ```")
+    lines = ["Source versions need review before the next release.", ""]
+    lines.extend(f"- **{row['label']}** — {row['note']}" for row in stale)
+    lines.extend(["", f"From `Changjin/` run `{REBUILD}`, review the audit and commit all three extracts."])
     summary = "\n".join(lines)
 
     print()

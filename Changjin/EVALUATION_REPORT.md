@@ -1,5 +1,7 @@
 # Stratified Evaluation — Substitutability Pipeline
 
+> **Historical snapshot.** This report describes the September inputs. The [December regression replay and its limits](../docs/research/2026-12-12-implementation.md) use the frozen labels with updated sources. Neither report measures clinical effectiveness or website accuracy.
+
 Generated 2026-09-06 by `python evaluate.py run`. Reported on the **TEST** split.
 
 ## How to read these numbers

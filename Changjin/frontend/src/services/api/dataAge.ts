@@ -23,7 +23,8 @@ export interface DataAge {
 }
 
 const describe = (days: number): string => {
-  if (days <= 1) return 'generated today';
+  if (days === 0) return 'generated today';
+  if (days === 1) return '1 day old';
   if (days < 14) return `${days} days old`;
   if (days < 60) return `${Math.round(days / 7)} weeks old`;
   if (days < 730) return `${Math.round(days / 30)} months old`;
@@ -39,11 +40,12 @@ const describe = (days: number): string => {
  */
 export const dataAge = (generated: string, now: Date = new Date()): DataAge => {
   const parsed = Date.parse(generated);
-  if (Number.isNaN(parsed)) {
+  if (Number.isNaN(parsed) || new Date(parsed).toISOString().slice(0, 10) !== generated) {
     return { days: Infinity, freshness: 'very-stale', label: 'of unknown age' };
   }
 
-  const days = Math.max(0, Math.floor((now.getTime() - parsed) / 86_400_000));
+  if (parsed > now.getTime()) return { days: 0, freshness: 'very-stale', label: 'dated in the future' };
+  const days = Math.floor((now.getTime() - parsed) / 86_400_000);
   const freshness: Freshness =
     days >= VERY_STALE_DAYS ? 'very-stale' : days >= STALE_DAYS ? 'stale' : 'fresh';
 
@@ -52,13 +54,16 @@ export const dataAge = (generated: string, now: Date = new Date()): DataAge => {
 
 /** What to tell the reader, or null while the extract is still current. */
 export const stalenessWarning = (age: DataAge): string | null => {
-  if (age.freshness === 'fresh') return null;
+  if (age.freshness === 'fresh') {
+    return age.days < 60 ? null
+      : 'The oldest source is ' + age.label + '. Check the source dates below before using these records.';
+  }
   const severity =
     age.freshness === 'very-stale'
-      ? 'Prices and ratings here should not be relied on until it is rebuilt.'
-      : 'Prices in particular may have moved.';
+      ? 'These records should not be relied on until the source dates have been verified.'
+      : 'Pharmacy acquisition costs may have changed.';
   return (
-    `This extract is ${age.label}. CMS republishes NADAC weekly and FDA revises ` +
-    `the Orange Book monthly, so it no longer reflects either. ${severity}`
+    `The oldest source is ${age.label}. CMS republishes NADAC weekly and FDA revises ` +
+    `the Orange Book monthly. ${severity}`
   );
 };

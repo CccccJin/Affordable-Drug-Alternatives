@@ -9,6 +9,7 @@
  * file that outlives the session. A property this export cannot source is
  * written as empty, never as a guess.
  */
+import { downloadFile } from './download';
 import type { Compound } from '../../types/api';
 import { rdkitService } from '../rdkit/rdkitService';
 
@@ -109,7 +110,7 @@ export class ExportService {
       return row.join(',');
     });
 
-    this.downloadFile([headers.join(','), ...rows].join('\n'), `${filename}.csv`, 'text/csv');
+    downloadFile([headers.join(','), ...rows].join('\n'), `${filename}.csv`, 'text/csv');
     return { written: compounds.length, skipped: [] };
   }
 
@@ -181,7 +182,7 @@ export class ExportService {
       );
     }
 
-    this.downloadFile(
+    downloadFile(
       `${records.join('\n')}\n`,
       `${filename}.sdf`,
       'chemical/x-mdl-sdfile'
@@ -216,24 +217,12 @@ export class ExportService {
       })),
     };
 
-    this.downloadFile(
+    downloadFile(
       JSON.stringify(jsonData, null, 2),
       `${filename}.json`,
       'application/json'
     );
     return { written: compounds.length, skipped: [] };
-  }
-
-  private static downloadFile(content: string, filename: string, mimeType: string): void {
-    const blob = new Blob([content], { type: mimeType });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(url);
   }
 
   static getSupportedFormats(): Array<{ format: ExportFormat; label: string; description: string }> {

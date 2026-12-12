@@ -1,15 +1,7 @@
-"""Sanity check: 20 well-known originator/generic pairs, priced and eyeballed.
+"""Inspect pharmacy acquisition costs for a fixed panel of Orange Book queries.
 
-The point is not to prove the pipeline correct -- no automated check can do that
-for a pricing model -- but to put twenty *recognisable* drugs in front of a human
-reviewer so an implausible number is obvious at a glance. A reader who knows the
-US market should look at "Lipitor 40 MG, brand $19.11, generic $0.04" and agree.
-
-Each pair asserts only the direction that must hold: **the brand must not be
-cheaper than its own AB-rated generic**. Anything else is flagged for review
-rather than silently passed.
-
-    python price_compare.py sanity
+A higher generic amount is a reason to inspect the records. It can be real.
+Run with `python price_compare.py sanity`.
 """
 from __future__ import annotations
 
@@ -17,6 +9,7 @@ import argparse
 import sys
 from datetime import date
 from pathlib import Path
+from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -86,13 +79,13 @@ class Row:
     @property
     def detail(self) -> str:
         if self.verdict == "NO DATA":
-            if not self.orig and self.gen:
-                return "no NADAC-surveyed brand product in the group"
-            if not self.gen and self.orig:
-                return "no priced AB-rated generic in the group"
-            return "neither brand nor generic carries a NADAC price"
+            if not self.group_size:
+                return "no unique marketed product group resolved"
+            if not self.orig:
+                return "no unambiguous brand package with a verified NADAC amount"
+            return "no verified generic quote in the same TE subgroup and pricing unit"
         if self.verdict == "FLAG":
-            return "brand priced BELOW its own AB-rated generic — verify by hand"
+            return "generic acquisition cost is higher. Verify the two package records manually."
         return ""
 
 
@@ -110,168 +103,92 @@ def macro_section(rows: list[Row]) -> list[str]:
         return []
 
     out = [
-        "## Macro cross-check: Medicare Part D",
+        "## Separate Medicare Part D spending context",
         "",
-        "NADAC (what pharmacies pay) and Part D (what Medicare and its beneficiaries "
-        "spent per dosage unit) are collected by different programmes from different "
-        "populations. Agreement between them is genuine corroboration; the "
-        "*disagreement* is just as informative.",
+        "Part D spending per dosage unit is aggregated by name across strengths. "
+        "The Part D rows may cover a different period and mix of products. "
+        "The ratios cannot validate an individual NDC or predict an out-of-pocket amount.",
         "",
         "| Drug | NADAC $/unit | Part D $/unit | Part D ÷ NADAC |",
         "|---|---:|---:|---:|",
     ]
-    for r in brands:
-        ratio = r.partd_brand / r.orig.acquisition_cost
-        out.append(f"| {r.brand} (brand) | {r.orig.acquisition_cost:,.4f} | "
-                   f"{r.partd_brand:,.4f} | {ratio:.2f}× |")
-    for r in generics[:8]:
-        ratio = r.partd_generic / r.gen.acquisition_cost
-        out.append(f"| {r.molecule} (generic) | {r.gen.acquisition_cost:,.4f} | "
-                   f"{r.partd_generic:,.4f} | {ratio:.2f}× |")
+    for kind, sample in (("brand", brands), ("generic", generics)):
+        ratios = []
+        for r in sample:
+            drug, spending, quote = ((r.brand, r.partd_brand, r.orig) if kind == "brand"
+                                     else (r.molecule, r.partd_generic, r.gen))
+            ratio = spending / quote.acquisition_cost
+            ratios.append(ratio)
+            out.append(f"| {drug} ({kind}) | {quote.acquisition_cost:,.4f} | "
+                       f"{spending:,.4f} | {ratio:.2f}× |")
+        if ratios:
+            out.append(f"| **Median ({kind}, n={len(ratios)})** | | | **{median(ratios):.2f}×** |")
     out.append("")
-
-    def median(vals):
-        vals = sorted(vals)
-        return vals[len(vals) // 2] if vals else None
-
-    br = median([r.partd_brand / r.orig.acquisition_cost for r in brands])
-    gr = median([r.partd_generic / r.gen.acquisition_cost for r in generics])
-    if br:
-        out.append(f"**Brands: median Part D ÷ NADAC = {br:.2f}×.** Two independent "
-                   "federal sources landing this close is the strongest available "
-                   "evidence that the brand prices are being read correctly.")
-        out.append("")
-    if gr:
-        out += [
-            f"**Generics: median Part D ÷ NADAC = {gr:.2f}×.** This divergence is not "
-            "an error, and it is the single most important caveat in this report. A "
-            "dispensing fee and pharmacy margin are roughly fixed per prescription, so "
-            "against a four-cent acquisition cost they dominate completely. ",
-            "",
-            "> A 99% saving in NADAC acquisition cost therefore does **not** become a "
-            "99% saving for a patient or a payer. Part D shows the realised per-unit "
-            f"cost of a cheap generic running about {gr:.0f}× its acquisition cost.",
-            "",
-        ]
     return out
 
 
 def render(rows: list[Row]) -> str:
-    ok = [r for r in rows if r.verdict == "PASS"]
+    compared = [r for r in rows if r.verdict in ("PASS", "FLAG")]
     flagged = [r for r in rows if r.verdict == "FLAG"]
-    nodata = [r for r in rows if r.verdict == "NO DATA"]
-
+    missing = [r for r in rows if r.verdict in ("NO DATA", "REVIEW")]
     out = [
-        "# Price Sanity Check — originator vs AB-rated generic",
+        "# Pharmacy acquisition cost checks for Orange Book products",
         "",
         f"Generated {date.today().isoformat()} by `python price_compare.py sanity`.",
         "",
-        "> **NADAC is a pharmacy ACQUISITION cost, not a patient price.**",
         f"> {NADAC_DISCLAIMER}",
         "",
-        "## What this checks",
+        f"**{len(rows)} queries · {len(compared)} comparable pairs · {len(flagged)} flagged "
+        f"for review · {len(missing)} without a comparison.**",
         "",
-        "Twenty-plus well-known brands are priced against the cheapest generic FDA "
-        "has rated therapeutically equivalent to them (grade **A**). The only "
-        "automated assertion is directional — a brand must not be cheaper than its "
-        "own AB-rated generic. The numbers are printed so a reader who knows the US "
-        "market can judge plausibility directly.",
+        "For each query the comparison needs an unambiguous brand baseline, matching ingredient, "
+        "form, route and strength, a shared FDA TE code, and packages with the same NADAC pricing unit. "
+        "A higher generic amount triggers manual review. Direction alone cannot verify a match.",
         "",
-        f"**{len(ok)} pass · {len(flagged)} flagged · {len(nodata)} without price data "
-        f"· {len(rows)} total.**",
+        "## Comparable pairs",
         "",
-        "## Results",
+        "Amounts are USD per indicated pricing unit. Change is from the brand to the lowest "
+        "verified generic acquisition cost for this query. Each NDC is followed by its effective date.",
         "",
-        "| Verdict | Brand | Generic molecule | Brand NADAC $/unit | "
-        "Generic NADAC $/unit | Saving | Group | Priced |",
-        "|---|---|---|---:|---:|---:|---:|---:|",
+        "| Brand (RxCUI) | Generic | Rule · code | Unit | Brand NADAC | Generic NADAC | Change | "
+        "Brand product · NDC | Generic product · NDC |",
+        "|---|---|---|---|---:|---:|---|---|---|",
     ]
-    for r in sorted(rows, key=lambda r: (r.verdict != "FLAG", r.verdict != "PASS",
-                                         -(r.comparison.savings_pct or -1))):
-        if r.orig and r.gen:
-            b = f"{r.orig.acquisition_cost:,.4f}"
-            g = f"{r.gen.acquisition_cost:,.4f}"
-            s = (f"{r.comparison.savings_pct:.1f}%"
-                 if r.comparison.savings_pct is not None else "n/a")
-        else:
-            b = g = s = "—"
-        mark = {"PASS": "PASS", "FLAG": "**FLAG**", "NO DATA": "no data",
-                "REVIEW": "review"}[r.verdict]
-        out.append(f"| {mark} | {r.brand} | {r.molecule} | {b} | {g} | {s} | "
-                   f"{r.group_size} | {r.n_priced} |")
-    out.append("")
 
+    def evidence(product):
+        return (f"{product.appl_no}/{product.product_no} · "
+                f"{product.ndc_examples[0]} ({product.effective_date})")
+
+    for r in compared:
+        codes = ", ".join(r.comparison.shared_codes)
+        out.append(f"| {r.brand} ({r.rxcui}) | {r.molecule} | {r.comparison.rule_id} · {codes} "
+                   f"| {r.orig.pricing_unit} | {r.orig.acquisition_cost:,.5f} "
+                   f"| {r.gen.acquisition_cost:,.5f} | {r.comparison.change_label} "
+                   f"| {evidence(r.orig)} | {evidence(r.gen)} |")
+    out.append("")
     if flagged:
         out += ["## Flagged for manual review", ""]
-        for r in flagged:
-            out.append(f"- **{r.brand}** (RXCUI {r.rxcui}): {r.detail}")
+        out.extend(f"- **{r.brand}** (RxCUI {r.rxcui}) — {r.detail}" for r in flagged)
         out.append("")
-
-    if nodata:
+    if missing:
         out += [
-            "## Pairs without a priced comparison",
-            "",
-            "These are reported rather than dropped. A brand with no NADAC row is "
-            "normally one CMS no longer surveys because it has left retail "
-            "distribution — the absence is information, not an error.",
-            "",
+            "## No comparable pair", "",
+            "An unavailable amount can reflect limited mapping or coverage. It does not show "
+            "that a product has been withdrawn.", "",
         ]
-        for r in nodata:
-            out.append(f"- **{r.brand}** (RXCUI {r.rxcui}): {r.detail}")
+        out.extend(f"- **{r.brand}** (RxCUI {r.rxcui}) — {r.detail or 'review needed'}" for r in missing)
         out.append("")
-
-    priced = [r for r in rows if r.orig and r.gen and r.comparison.savings_pct is not None]
-    if priced:
-        savings = sorted(r.comparison.savings_pct for r in priced)
-        mid = savings[len(savings) // 2]
-        out += [
-            "## Distribution of savings",
-            "",
-            f"| Statistic | Value |",
-            "|---|---:|",
-            f"| pairs with both prices | {len(priced)} |",
-            f"| median saving | {mid:.1f}% |",
-            f"| minimum saving | {savings[0]:.1f}% |",
-            f"| maximum saving | {savings[-1]:.1f}% |",
-            "",
-            "A spread rather than a constant is the point: the low end "
-            f"({savings[0]:.1f}%) and the high end ({savings[-1]:.1f}%) both come "
-            "from the same code path, which is evidence the pipeline is reading "
-            "per-product prices rather than emitting a fixed ratio.",
-            "",
-        ]
-
     out += macro_section(rows)
-
     out += [
-        "## How to verify a row by hand",
+        "## Manual verification", "",
+        "1. Run `python price_compare.py compare <rxcui>` to inspect the candidates and selected records.",
+        "2. Check both application and product numbers in "
+        "[Orange Book products.txt](https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files).",
+        "3. Look up each NDC, effective date and pricing unit in the same "
+        "[CMS NADAC weekly file](https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey).",
         "",
-        "1. `python price_compare.py compare <rxcui>` prints every group member, "
-        "its application number and its NADAC price.",
-        "2. `python substitutability.py judge <rxcui_a> <rxcui_b>` shows why two of "
-        "them are grade A, citing the Orange Book `TE_Code` field.",
-        "3. Look the price up at "
-        "<https://data.medicaid.gov/dataset/dfa2ab14-06c2-457a-9e36-5cb6d80f8d93> "
-        "using the NDC printed by step 1.",
-        "",
-        "## Known limitations",
-        "",
-        "1. **Acquisition cost only.** NADAC excludes rebates, 340B pricing, "
-        "dispensing fees and every insurance-side adjustment. A 99% acquisition-cost "
-        "saving does not translate into a 99% saving for a specific patient.",
-        "2. **Brand baseline selection.** The originator is the Orange Book "
-        "reference-listed drug where one is flagged, otherwise the highest-priced "
-        "NADAC brand-classified product in the group. Regulatory status alone is not "
-        "used: LEVO-T holds its own NDA but is priced as a generic, so keying on "
-        "`Appl_Type = N` would pick it as the Synthroid baseline and report a 0% saving.",
-        "3. **Strength-matched, not course-matched.** Prices compare like strengths. "
-        "A true cost-per-course would need dosing frequency and duration, which are "
-        "not in NADAC or the Orange Book.",
-        "4. **Single point in time.** NADAC is a weekly survey; the prices here are "
-        "the most recent row per NDC at build time.",
-        "5. **Part D comparison is name-matched, not NDC-matched.** Part D reports by "
-        "brand and generic name aggregated over all strengths, so the ratio is a "
-        "magnitude check, not a like-for-like price.",
+        "These figures describe a point in time. They cannot establish course duration, "
+        "the suitability of treatment, or how much a patient will pay.",
     ]
     return "\n".join(out) + "\n"
 
@@ -282,15 +199,15 @@ def main(output: str | Path | None = None) -> Path:
     out.write_text(render(rows), encoding="utf-8")
 
     width = max(len(r.brand) for r in rows)
-    print(f"{'VERDICT':<9}{'BRAND':<{width + 2}}{'BRAND $':>11}{'GENERIC $':>12}{'SAVING':>9}")
+    print(f"{'VERDICT':<9}{'BRAND':<{width + 2}}{'BRAND $':>11}{'GENERIC $':>12}{'CHANGE':>16}")
     print("-" * (9 + width + 2 + 32))
     for r in rows:
         if r.orig and r.gen:
             b, g = f"{r.orig.acquisition_cost:,.4f}", f"{r.gen.acquisition_cost:,.4f}"
-            s = f"{r.comparison.savings_pct:.1f}%" if r.comparison.savings_pct is not None else "n/a"
+            s = r.comparison.change_label
         else:
             b = g = s = "—"
-        print(f"{r.verdict:<9}{r.brand:<{width + 2}}{b:>11}{g:>12}{s:>9}")
+        print(f"{r.verdict:<9}{r.brand:<{width + 2}}{b:>11}{g:>12}{s:>16}")
     n_pass = sum(1 for r in rows if r.verdict == "PASS")
     n_flag = sum(1 for r in rows if r.verdict == "FLAG")
     print("-" * (9 + width + 2 + 32))

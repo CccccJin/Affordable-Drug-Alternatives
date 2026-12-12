@@ -1,5 +1,7 @@
 export interface SearchRequest {
   smiles: string;
+  /** Explicit SMILES input must never fall back to an unrelated name. */
+  structureOnly?: boolean;
   threshold?: number;
   metric?: string;
   enable_post_processing?: boolean;
@@ -37,14 +39,14 @@ export interface PropertyCalculationRequest {
 }
 
 export interface CalculatedProperties {
-  mw: number;           // Molecular weight
-  logp: number;         // LogP (octanol-water partition coefficient)
-  hbd: number;          // Hydrogen bond donors
-  hba: number;          // Hydrogen bond acceptors
-  psa: number;          // Polar surface area
-  rtb: number;          // Rotatable bonds
-  heavy_atoms: number;  // Number of heavy atoms
-  aromatic_rings: number; // Number of aromatic rings
+  mw: number | null;           // Molecular weight
+  logp: number | null;         // LogP (octanol-water partition coefficient)
+  hbd: number | null;          // Hydrogen bond donors
+  hba: number | null;          // Hydrogen bond acceptors
+  psa: number | null;          // Polar surface area
+  rtb: number | null;          // Rotatable bonds
+  heavy_atoms: number | null;  // Number of heavy atoms
+  aromatic_rings: number | null; // Number of aromatic rings
 }
 
 export interface Compound {
@@ -64,14 +66,7 @@ export interface Compound {
 }
 
 export interface PostProcessingResult {
-  ranked_candidates: Array<Compound & {
-    molecular_weight: number;
-    logp: number;
-    h_bond_donors: number;
-    h_bond_acceptors: number;
-    rotatable_bonds: number;
-    aromatic_rings: number;
-  }>;
+  ranked_candidates: Compound[];
   filtered_out: Array<{
     chembl_id: string;
     smiles: string;
@@ -110,7 +105,20 @@ export interface PropertyFilters {
 // they are roughly a third of the payload. They are expanded at the parse
 // boundary in substitutabilityApi.ts, so components never see them.
 
-export interface PricedMember {
+export interface ReleaseInfo {
+  snapshot?: string;
+  sources?: Record<string, { date: string; retrieved: string; sha256: string }>;
+  rules?: Record<string, RuleEntry>;
+  costDisclaimer?: string;
+}
+
+export interface ProductEvidence {
+  productNumber?: string;
+  ndc?: string | null;
+  effectiveDate?: string | null;
+}
+
+export interface PricedMember extends ProductEvidence {
   applicationNumber: string;   // e.g. "NDA020702"
   tradeName: string;
   applicant: string;
@@ -126,6 +134,8 @@ export interface PricedMember {
 }
 
 export interface EquivalenceGroup {
+  sharedCode?: string;
+  rule?: string;
   ingredient: string;
   dosageForm: string;
   route: string;
@@ -140,12 +150,11 @@ export interface EquivalenceGroup {
   members: PricedMember[];
 }
 
-export interface SubstitutabilityMeta {
+export interface SubstitutabilityMeta extends ReleaseInfo {
   orangeBook: string;
   nadacWeek: string;
   openFdaNdc: string;
   generated: string;
-  costDisclaimer?: string;     // the sentence a reader sees
   costBasis: string;           // which money this payload holds, for a caller
   coverage: {
     // An Equivalence Group is not a Biologic Family or an ATC Class; these
@@ -172,42 +181,13 @@ export type SubstitutabilityResult =
   | { status: 'no-coverage'; reason: string }
   | { status: 'error'; message: string };
 
-/**
- * State of the cheapest-equivalent search.
- *
- * `idle` carries the highlight list rather than being empty, so the page can
- * show real savings before the user types anything; `no-match` carries
- * suggestions, so a miss is a next step rather than a dead end.
- */
-export type AlternativesResult =
-  | { status: 'loading' }
-  | {
-      status: 'idle';
-      highlights: EquivalenceGroup[];
-      biologicHighlights: BiologicFamily[];
-      meta: SubstitutabilityMeta;
-    }
-  | {
-      status: 'found';
-      query: string;
-      groups: EquivalenceGroup[];
-      /**
-       * Purple Book families matching the same query. A search answers from
-       * both regulatory pathways because a patient holding a prescription does
-       * not know, and should not need to know, which one their drug sits under.
-       */
-      biologics: BiologicFamily[];
-      meta: SubstitutabilityMeta;
-    }
-  | { status: 'no-match'; query: string; suggestions: string[] }
-  | { status: 'error'; message: string };
-
 // --- Purple Book biologics -------------------------------------------------
 // Kept separate from EquivalenceGroup rather than folded into it: a biologic
 // family's members do not share one grade, and its prices are only comparable
 // within a pricing unit, so the two shapes genuinely differ.
 
-export interface BiologicMember {
+export interface BiologicMember extends ProductEvidence {
+  device?: string;
   blaNumber: string;
   applicationNumber: string;
   tradeName: string;
@@ -218,7 +198,7 @@ export interface BiologicMember {
    * product on its own. `grade.biologic_relationship` decides it; `rule` names
    * the clause (A3 interchangeable, B4 biosimilar).
    */
-  grade: 'reference' | 'A' | 'B';
+  grade: 'reference' | 'A' | 'B' | 'unverified';
   rule: string;
   route: string;
   dosageForm: string;
@@ -230,6 +210,11 @@ export interface BiologicMember {
 }
 
 export interface BiologicSaving {
+  strength?: string;
+  device?: string;
+  fromNdc?: string;
+  toNdc?: string;
+  rule?: string;
   pricingUnit: string;
   fromName: string;
   fromPrice: number;
@@ -256,7 +241,7 @@ export interface BiologicFamily {
   members: BiologicMember[];
 }
 
-export interface BiologicsMeta {
+export interface BiologicsMeta extends ReleaseInfo {
   purpleBook: string;
   generated: string;
   costBasis: string;           // which money this payload holds, for a caller
@@ -308,7 +293,7 @@ export interface AtcClass {
 }
 
 export interface AtcData {
-  meta: {
+  meta: ReleaseInfo & {
     source: string;
     generated: string;
     // Optional because a cached payload predates them. The types say so, so

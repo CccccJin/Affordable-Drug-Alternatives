@@ -63,6 +63,8 @@ class Pair:
     tanimoto: float | None = None
     shared_atc4: str | None = None
     note: str = ""
+    product_a: str = ""
+    product_b: str = ""
 
 
 def split_for(ingredient_key: str) -> str:
@@ -100,7 +102,7 @@ class Builder:
         key = (appl_no, strength_key, dosage_form)
         if key in self._rx_cache:
             return self._rx_cache[key]
-        from .grade import parse_strength
+        from .grade import matches_fill_volume, parse_strength
         want = parse_strength(strength_key)
         rows = self.conn.execute(
             "SELECT DISTINCT m.rxcui, p.active_ingredients FROM map_rxcui_appl m "
@@ -126,6 +128,11 @@ class Builder:
                 continue
             if not (want and got and (got & want)):
                 continue
+            if "/" in strength_key:
+                payload = self.backend._get(f"rxcui/{rxcui}/properties.json")
+                name = (payload.get("properties") or {}).get("name")
+                if not name or not matches_fill_volume(name, strength_key):
+                    continue
             # Same argument as strength: one RXCUI's NDC set can span several
             # applications, and lansoprazole 30 MG spans a delayed-release
             # capsule and an orally disintegrating tablet. Confirm the form too.
@@ -172,11 +179,11 @@ class Builder:
     # -- positives ---------------------------------------------------------
     def positives(self, target: int = TARGET_POSITIVES) -> list[Pair]:
         """AB-equivalent NDA/ANDA pairs, at most one per equivalence group."""
-        from .grade import te_subgroups
+        from .grade import equivalent_codes
         groups = self.conn.execute("""
-            SELECT ingredient_key, dosage_form, route, strength_key
+            SELECT ingredient, ingredient_key, dosage_form, route, strength
             FROM ob_product WHERE mkt_type = 'RX' AND te_code LIKE 'AB%'
-            GROUP BY ingredient_key, dosage_form, route, strength_key
+            GROUP BY ingredient, ingredient_key, dosage_form, route, strength
             HAVING SUM(appl_type = 'N') >= 1 AND SUM(appl_type = 'A') >= 1
         """).fetchall()
         groups = list(groups)
@@ -187,11 +194,11 @@ class Builder:
             if len(pairs) >= target:
                 break
             rows = self.products(
-                "ingredient_key=? AND dosage_form=? AND route=? AND strength_key=? "
+                "ingredient_key=? AND ingredient=? AND dosage_form=? AND route=? AND strength=? "
                 "AND mkt_type='RX'",
-                (g["ingredient_key"], g["dosage_form"], g["route"], g["strength_key"]))
-            brands = [r for r in rows if r["appl_type"] == "N" and te_subgroups(r["te_code"])]
-            gens = [r for r in rows if r["appl_type"] == "A" and te_subgroups(r["te_code"])]
+                (g["ingredient_key"], g["ingredient"], g["dosage_form"], g["route"], g["strength"]))
+            brands = [r for r in rows if r["appl_type"] == "N"]
+            gens = [r for r in rows if r["appl_type"] == "A"]
             if not brands or not gens:
                 continue
             # Cap per ingredient so one heavily-genericised molecule cannot
@@ -203,15 +210,17 @@ class Builder:
                 if made:
                     break
                 for gen in gens:
-                    if not (te_subgroups(b["te_code"]) & te_subgroups(gen["te_code"])):
+                    if not (equivalent_codes(b["te_code"], ab_only=True)
+                            & equivalent_codes(gen["te_code"], ab_only=True)):
                         continue
                     ra = self.rxcuis(b["appl_no"], b["strength_key"], b["dosage_form"])
                     rb = self.rxcuis(gen["appl_no"], gen["strength_key"], gen["dosage_form"])
                     if not ra or not rb:
                         self.attrition["pairs_dropped_no_strength_matched_rxcui"] = \
                             self.attrition.get("pairs_dropped_no_strength_matched_rxcui", 0) + 1
-                    ra = [x for x in ra if x not in rb]
-                    rb = [x for x in rb if x not in ra]
+                    ambiguous = set(ra) & set(rb)
+                    ra = [x for x in ra if x not in ambiguous]
+                    rb = [x for x in rb if x not in ambiguous]
                     if not ra or not rb:
                         dropped += 1
                         continue
@@ -219,6 +228,7 @@ class Builder:
                         stratum="positive", label=1,
                         rxcui_a=ra[0], rxcui_b=rb[0],
                         appl_a=b["appl_no"], appl_b=gen["appl_no"],
+                        product_a=b["product_no"], product_b=gen["product_no"],
                         ingredient_a=g["ingredient_key"], ingredient_b=g["ingredient_key"],
                         strength_a=b["strength"], strength_b=gen["strength"],
                         te_a=b["te_code"], te_b=gen["te_code"],

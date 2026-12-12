@@ -1,0 +1,127 @@
+import { useMemo, useRef, useState } from 'react';
+import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
+import type { BiologicsData, SubstitutabilityData } from '../../types/api';
+import { downloadFile } from '../../services/export/download';
+import { NadacDisclaimer } from '../substitutability/NadacDisclaimer';
+import { products } from './compareProducts';
+import { labels, MAX_BYTES, parseList, readPrevious, review, type Previous } from './reviewProducts';
+
+interface Props { orange: SubstitutabilityData; purple: BiologicsData }
+
+const rows = (lines: number[]) => lines.slice(0, 12).join(', ') + (lines.length > 12 ? '…' : '');
+const example = 'NDA021368/003\nANDA216932/001\nBLA761201/001';
+
+export const BatchReview = ({ orange, purple }: Props) => {
+  const snapshot = orange.meta.snapshot;
+  const index = useMemo(() => products(orange.groups, purple.families), [orange, purple]);
+  const [text, setText] = useState('');
+  const [prior, setPrior] = useState<Previous>();
+  const [result, setResult] = useState<ReturnType<typeof review>>();
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  if (!snapshot || snapshot !== purple.meta.snapshot) {
+    return <Alert severity="warning">Both FDA indexes must have the same snapshot. Refresh the page.</Alert>;
+  }
+
+  const update = (value: string, previous?: Previous) => {
+    setMessage('');
+    setResult(undefined);
+    setPrior(previous);
+    setText(value);
+  };
+  const load = async (file: File) => {
+    setBusy(true);
+    update('');
+    try {
+      if (file.size > MAX_BYTES) throw new Error('Select a file of 1 MB or less.');
+      const value = await file.text();
+      if (/\.json$/i.test(file.name)) {
+        const previous = readPrevious(value);
+        update([...previous.products.keys()].join('\n'), previous);
+      } else if (/\.(csv|txt)$/i.test(file.name)) update(value);
+      else throw new Error('Select a CSV, TXT or previous review JSON file.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Unable to read the file.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const run = () => {
+    setResult(undefined);
+    try {
+      const { ids, invalid, duplicates } = parseList(text);
+      const warnings = [];
+      if (!ids.length) warnings.push('Enter at least one valid FDA product ID.');
+      if (invalid.length) warnings.push('Invalid rows skipped — ' + rows(invalid));
+      if (duplicates.length) warnings.push('Duplicate rows skipped — ' + rows(duplicates));
+      setMessage(warnings.join('. '));
+      if (ids.length) setResult(review(ids, index, snapshot, prior));
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Check the list and try again.');
+    }
+  };
+  const save = () => {
+    const sources = { ...orange.meta.sources, ...purple.meta.sources };
+    downloadFile(JSON.stringify({ ...result, sources }, null, 2), 'review-' + snapshot + '.json', 'application/json');
+  };
+
+  return (
+    <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }}>
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Stack spacing={2}>
+          <Typography variant="body2">
+            Paste up to 200 public IDs, one per line, or load a one-column CSV or TXT file.
+            Use a previous review JSON to see changes. Files stay in this tab. Omit all patient information.
+          </Typography>
+          <TextField multiline minRows={3} maxRows={8} label="FDA product IDs" placeholder={example}
+            slotProps={{ htmlInput: { spellCheck: false, maxLength: MAX_BYTES } }} disabled={busy}
+            value={text} onChange={event => update(event.target.value, prior)} />
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            <Button variant="contained" disabled={busy} onClick={run}>Review IDs</Button>
+            <Button variant="outlined" disabled={busy} onClick={() => input.current?.click()}>Load file</Button>
+            <input ref={input} hidden type="file" accept=".txt,.csv,.json" onChange={event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void load(file);
+            }} />
+            <Button disabled={busy} onClick={() => update(example)}>Try example</Button>
+            <Button disabled={busy} onClick={() => update('')}>Clear</Button>
+          </Stack>
+          {prior && <Typography variant="body2">
+            Comparing with {prior.snapshot}. Previous values come from your file and have not been independently verified.
+          </Typography>}
+          {message && <Alert severity="warning">{message}</Alert>}
+        </Stack>
+      </Paper>
+      {result && <>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
+          <Typography component="h2" variant="h6" role="status">
+            {result.records.filter(r => r.current).length} of {result.records.length} IDs in this snapshot
+          </Typography>
+          <Button variant="outlined" onClick={save}>Download review</Button>
+        </Stack>
+        <Typography variant="body2">An absent ID may be outside this index. Absence does not establish withdrawal.</Typography>
+        <NadacDisclaimer />
+        {result.records.map(row => (
+          <Paper key={row.id} variant="outlined" sx={{ p: 2 }}>
+            <Stack direction="row" gap={1} flexWrap="wrap" justifyContent="space-between">
+              <Typography fontWeight={600}>{row.id} · {row.current?.tradeName ?? row.previous?.tradeName ?? '—'}</Typography>
+              <Typography variant="body2">{row.status}</Typography>
+            </Stack>
+            {row.current && <Typography variant="body2" color="text.secondary">
+              {[row.current.strength, row.current.dosageForm, row.current.route, row.current.device,
+                row.current.teCode, row.current.licenseType, row.current.referenceProduct].filter(Boolean).join(' · ')}
+            </Typography>}
+            {row.changed.map(key => (
+              <Box key={key} sx={{ mt: 1 }}>
+                <Typography variant="body2" fontWeight={600}>{labels[key]}</Typography>
+                <Typography variant="body2">{row.previous?.[key] ?? '—'} → {row.current?.[key] ?? '—'}</Typography>
+              </Box>
+            ))}
+          </Paper>
+        ))}
+      </>}
+    </Stack>
+  );
+};

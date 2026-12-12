@@ -1,109 +1,91 @@
-# Price Sanity Check — originator vs AB-rated generic
+# Pharmacy acquisition cost checks for Orange Book products
 
-Generated 2026-09-06 by `python price_compare.py sanity`.
+Generated 2026-12-12 by `python price_compare.py sanity`.
 
-> **NADAC is a pharmacy ACQUISITION cost, not a patient price.**
-> NADAC is the average price pharmacies PAY to acquire a drug (a CMS survey of invoice costs). It is NOT the patient's out-of-pocket cost, NOT an insurance copay, and NOT a reimbursement rate. Actual patient cost depends on insurance design, deductibles, rebates and dispensing fees, none of which appear in this data.
+> NADAC estimates what pharmacies pay to acquire a drug, based on a CMS invoice survey. It is NOT the patient's out-of-pocket cost, not a copay, not a cash price, and not a reimbursement rate.
 
-## What this checks
+**23 queries · 16 comparable pairs · 0 flagged for review · 7 without a comparison.**
 
-Twenty-plus well-known brands are priced against the cheapest generic FDA has rated therapeutically equivalent to them (grade **A**). The only automated assertion is directional — a brand must not be cheaper than its own AB-rated generic. The numbers are printed so a reader who knows the US market can judge plausibility directly.
+For each query the comparison needs an unambiguous brand baseline, matching ingredient, form, route and strength, a shared FDA TE code, and packages with the same NADAC pricing unit. A higher generic amount triggers manual review. Direction alone cannot verify a match.
 
-**23 pass · 0 flagged · 0 without price data · 23 total.**
+## Comparable pairs
 
-## Results
+Amounts are USD per indicated pricing unit. Change is from the brand to the lowest verified generic acquisition cost for this query. Each NDC is followed by its effective date.
 
-| Verdict | Brand | Generic molecule | Brand NADAC $/unit | Generic NADAC $/unit | Saving | Group | Priced |
-|---|---|---|---:|---:|---:|---:|---:|
-| PASS | Viagra 50 MG | sildenafil | 84.5695 | 0.1058 | 99.9% | 17 | 12 |
-| PASS | Ambien 5 MG | zolpidem | 20.6203 | 0.0343 | 99.8% | 6 | 6 |
-| PASS | Lipitor 40 MG | atorvastatin | 19.1138 | 0.0370 | 99.8% | 25 | 18 |
-| PASS | Zoloft 50 MG | sertraline | 14.9220 | 0.0345 | 99.8% | 13 | 8 |
-| PASS | Lamictal 25 MG | lamotrigine | 11.1816 | 0.0271 | 99.8% | 20 | 14 |
-| PASS | Lexapro 5 MG | escitalopram | 14.7432 | 0.0419 | 99.7% | 14 | 9 |
-| PASS | Crestor 5 MG | rosuvastatin | 8.8113 | 0.0333 | 99.6% | 20 | 14 |
-| PASS | Lyrica 25 MG | pregabalin | 9.6834 | 0.0406 | 99.6% | 22 | 14 |
-| PASS | Singulair 10 MG | montelukast | 9.2124 | 0.0415 | 99.5% | 17 | 9 |
-| PASS | Neurontin 600 MG | gabapentin | 14.0840 | 0.0638 | 99.5% | 14 | 12 |
-| PASS | Zyprexa 5 MG | olanzapine | 16.6230 | 0.0867 | 99.5% | 13 | 7 |
-| PASS | Abilify 5 MG | aripiprazole | 18.7122 | 0.1041 | 99.4% | 15 | 12 |
-| PASS | Plavix 75 MG | clopidogrel | 8.2243 | 0.0470 | 99.4% | 17 | 11 |
-| PASS | Imitrex 100 MG | sumatriptan | 72.4045 | 0.4309 | 99.4% | 9 | 5 |
-| PASS | Seroquel 25 MG | quetiapine | 3.7108 | 0.0229 | 99.4% | 13 | 9 |
-| PASS | Cozaar 25 MG | losartan | 3.3500 | 0.0212 | 99.4% | 18 | 13 |
-| PASS | Fosamax 70 MG | alendronate | 38.7041 | 0.2579 | 99.3% | 7 | 3 |
-| PASS | Diovan 80 MG | valsartan | 9.3334 | 0.0891 | 99.0% | 17 | 12 |
-| PASS | Celebrex 50 MG | celecoxib | 4.4540 | 0.0883 | 98.0% | 18 | 12 |
-| PASS | Concerta 18 MG ER | methylphenidate ER | 12.3294 | 0.5758 | 95.3% | 8 | 4 |
-| PASS | Aricept 23 MG | donepezil | 14.3864 | 0.7291 | 94.9% | 6 | 5 |
-| PASS | Synthroid 0.3 MG | levothyroxine | 1.6563 | 0.0999 | 94.0% | 10 | 6 |
-| PASS | Nexium 5 MG susp. | esomeprazole | 9.1596 | 5.4665 | 40.3% | 4 | 4 |
+| Brand (RxCUI) | Generic | Rule · code | Unit | Brand NADAC | Generic NADAC | Change | Brand product · NDC | Generic product · NDC |
+|---|---|---|---|---:|---:|---|---|---|
+| Lipitor 40 MG (617320) | atorvastatin | A1 · AB | EA | 19.12280 | 0.03668 | 99.8% lower | NDA020702/003 · 58151015777 (2026-11-18) | ANDA209288/003 · 67877051305 (2026-11-18) |
+| Zoloft 50 MG (208161) | sertraline | A1 · AB | EA | 14.90174 | 0.03551 | 99.8% lower | NDA019839/001 · 58151057588 (2026-11-18) | ANDA214790/002 · 31722014605 (2026-11-18) |
+| Lamictal 25 MG (105019) | lamotrigine | A1 · AB | EA | 10.28067 | 0.02727 | 99.7% lower | NDA020241/005 · 00173063302 (2026-11-18) | ANDA090607/001 · 62332003731 (2026-11-18) |
+| Lexapro 5 MG (404408) | escitalopram | A1 · AB | EA | 14.74325 | 0.04407 | 99.7% lower | NDA021323/001 · 00456200501 (2026-01-02) | ANDA078604/001 · 69097084705 (2026-11-18) |
+| Crestor 5 MG (859426) | rosuvastatin | A1 · AB | EA | 8.80488 | 0.02901 | 99.7% lower | NDA021366/002 · 00310756090 (2026-11-18) | ANDA206465/001 · 67877043990 (2026-11-18) |
+| Zyprexa 5 MG (153046) | olanzapine | A1 · AB | EA | 16.62300 | 0.08767 | 99.5% lower | NDA020592/002 · 61269063130 (2026-11-18) | ANDA090798/002 · 60505311100 (2026-11-18) |
+| Lyrica 25 MG (607026) | pregabalin | A1 · AB | EA | 9.67305 | 0.04563 | 99.5% lower | NDA021446/001 · 58151023677 (2026-11-18) | ANDA203459/001 · 62332011990 (2026-11-18) |
+| Singulair 10 MG (153892) | montelukast | A1 · AB | EA | 9.21036 | 0.04307 | 99.5% lower | NDA020829/002 · 78206017201 (2026-11-18) | ANDA205683/001 · 69367028705 (2026-11-18) |
+| Abilify 5 MG (404602) | aripiprazole | A1 · AB | EA | 18.69900 | 0.12248 | 99.3% lower | NDA021436/005 · 59148000713 (2026-11-18) | ANDA206174/002 · 27241005203 (2026-11-18) |
+| Plavix 75 MG (213169) | clopidogrel | A1 · AB | EA | 8.20854 | 0.04584 | 99.4% lower | NDA020839/001 · 00024117190 (2026-11-18) | ANDA076273/001 · 55111019605 (2026-11-18) |
+| Imitrex 100 MG (284460) | sumatriptan | A1 · AB | EA | 72.35800 | 0.42289 | 99.4% lower | NDA020132/001 · 00173073701 (2026-11-18) | ANDA076847/003 · 55111029309 (2026-11-18) |
+| Cozaar 25 MG (979487) | losartan | A1 · AB | EA | 3.37322 | 0.02229 | 99.3% lower | NDA020386/001 · 78206012101 (2026-11-18) | ANDA090544/001 · 11788010010 (2026-11-18) |
+| Fosamax 70 MG (904433) | alendronate | A1 · AB | EA | 38.63450 | 0.25630 | 99.3% lower | NDA020560/005 · 78206013501 (2026-11-18) | ANDA090124/003 · 16714063301 (2026-11-18) |
+| Diovan 80 MG (351761) | valsartan | A1 · AB | EA | 9.33318 | 0.07955 | 99.1% lower | NDA021283/001 · 00078035834 (2026-11-18) | ANDA091367/002 · 62332004571 (2026-11-18) |
+| Synthroid 0.3 MG (966218) | levothyroxine | A1 · AB1, AB2 | EA | 1.65596 | 0.11511 | 93.0% lower | NDA021402/011 · 00074714919 (2026-11-18) | ANDA212399/012 · 16729045815 (2026-11-18) |
+| Concerta 18 MG ER (1091157) | methylphenidate ER | A1 · AB | EA | 12.32367 | 0.60378 | 95.1% lower | NDA021121/001 · 50458058501 (2026-11-18) | ANDA076772/001 · 62037072501 (2026-11-18) |
 
-## Distribution of savings
+## No comparable pair
 
-| Statistic | Value |
-|---|---:|
-| pairs with both prices | 23 |
-| median saving | 99.4% |
-| minimum saving | 40.3% |
-| maximum saving | 99.9% |
+An unavailable amount can reflect limited mapping or coverage. It does not show that a product has been withdrawn.
 
-A spread rather than a constant is the point: the low end (40.3%) and the high end (99.9%) both come from the same code path, which is evidence the pipeline is reading per-product prices rather than emitting a fixed ratio.
+- **Viagra 50 MG** (RxCUI 213270) — no unambiguous brand package with a verified NADAC amount
+- **Ambien 5 MG** (RxCUI 854878) — no unambiguous brand package with a verified NADAC amount
+- **Neurontin 600 MG** (RxCUI 261280) — no unique marketed product group resolved
+- **Seroquel 25 MG** (RxCUI 153638) — no unambiguous brand package with a verified NADAC amount
+- **Celebrex 50 MG** (RxCUI 686381) — no unambiguous brand package with a verified NADAC amount
+- **Aricept 23 MG** (RxCUI 1100187) — no unambiguous brand package with a verified NADAC amount
+- **Nexium 5 MG susp.** (RxCUI 1297763) — no unique marketed product group resolved
 
-## Macro cross-check: Medicare Part D
+## Separate Medicare Part D spending context
 
-NADAC (what pharmacies pay) and Part D (what Medicare and its beneficiaries spent per dosage unit) are collected by different programmes from different populations. Agreement between them is genuine corroboration; the *disagreement* is just as informative.
+Part D spending per dosage unit is aggregated by name across strengths. The Part D rows may cover a different period and mix of products. The ratios cannot validate an individual NDC or predict an out-of-pocket amount.
 
 | Drug | NADAC $/unit | Part D $/unit | Part D ÷ NADAC |
 |---|---:|---:|---:|
-| Lipitor 40 MG (brand) | 19.1138 | 15.7092 | 0.82× |
-| Viagra 50 MG (brand) | 84.5695 | 82.0953 | 0.97× |
-| Zoloft 50 MG (brand) | 14.9220 | 13.8124 | 0.93× |
-| Ambien 5 MG (brand) | 20.6203 | 20.6822 | 1.00× |
-| Lamictal 25 MG (brand) | 11.1816 | 11.4257 | 1.02× |
+| Lipitor 40 MG (brand) | 19.1228 | 15.7092 | 0.82× |
+| Zoloft 50 MG (brand) | 14.9017 | 13.8124 | 0.93× |
+| Lamictal 25 MG (brand) | 10.2807 | 11.4257 | 1.11× |
 | Lexapro 5 MG (brand) | 14.7432 | 14.0436 | 0.95× |
-| Crestor 5 MG (brand) | 8.8113 | 8.7928 | 1.00× |
+| Crestor 5 MG (brand) | 8.8049 | 8.7928 | 1.00× |
 | Zyprexa 5 MG (brand) | 16.6230 | 29.0272 | 1.75× |
-| Lyrica 25 MG (brand) | 9.6834 | 9.6691 | 1.00× |
-| Neurontin 600 MG (brand) | 14.0840 | 8.8755 | 0.63× |
-| Singulair 10 MG (brand) | 9.2124 | 8.3437 | 0.91× |
-| Abilify 5 MG (brand) | 18.7122 | 22.5266 | 1.20× |
-| Plavix 75 MG (brand) | 8.2243 | 7.8697 | 0.96× |
-| Imitrex 100 MG (brand) | 72.4045 | 169.5642 | 2.34× |
-| Seroquel 25 MG (brand) | 3.7108 | 10.2772 | 2.77× |
-| Cozaar 25 MG (brand) | 3.3500 | 4.5280 | 1.35× |
-| Fosamax 70 MG (brand) | 38.7041 | 34.2201 | 0.88× |
-| Diovan 80 MG (brand) | 9.3334 | 9.7221 | 1.04× |
-| Celebrex 50 MG (brand) | 4.4540 | 14.3882 | 3.23× |
-| Synthroid 0.3 MG (brand) | 1.6563 | 0.9878 | 0.60× |
-| Concerta 18 MG ER (brand) | 12.3294 | 13.5338 | 1.10× |
-| Aricept 23 MG (brand) | 14.3864 | 15.6749 | 1.09× |
-| Nexium 5 MG susp. (brand) | 9.1596 | 8.8478 | 0.97× |
-| atorvastatin (generic) | 0.0370 | 0.1463 | 3.95× |
-| sildenafil (generic) | 0.1058 | 1.5634 | 14.78× |
-| zolpidem (generic) | 0.0343 | 0.1790 | 5.22× |
-| lamotrigine (generic) | 0.0271 | 0.1711 | 6.33× |
-| escitalopram (generic) | 0.0419 | 0.1926 | 4.60× |
-| rosuvastatin (generic) | 0.0333 | 0.1877 | 5.64× |
-| olanzapine (generic) | 0.0867 | 0.6689 | 7.71× |
-| pregabalin (generic) | 0.0406 | 0.3073 | 7.58× |
+| Lyrica 25 MG (brand) | 9.6730 | 9.6691 | 1.00× |
+| Singulair 10 MG (brand) | 9.2104 | 8.3437 | 0.91× |
+| Abilify 5 MG (brand) | 18.6990 | 22.5266 | 1.20× |
+| Plavix 75 MG (brand) | 8.2085 | 7.8697 | 0.96× |
+| Imitrex 100 MG (brand) | 72.3580 | 169.5642 | 2.34× |
+| Cozaar 25 MG (brand) | 3.3732 | 4.5280 | 1.34× |
+| Fosamax 70 MG (brand) | 38.6345 | 34.2201 | 0.89× |
+| Diovan 80 MG (brand) | 9.3332 | 9.7221 | 1.04× |
+| Synthroid 0.3 MG (brand) | 1.6560 | 0.9878 | 0.60× |
+| Concerta 18 MG ER (brand) | 12.3237 | 13.5338 | 1.10× |
+| **Median (brand, n=16)** | | | **1.00×** |
+| atorvastatin (generic) | 0.0367 | 0.1463 | 3.99× |
+| lamotrigine (generic) | 0.0273 | 0.1711 | 6.27× |
+| escitalopram (generic) | 0.0441 | 0.1926 | 4.37× |
+| rosuvastatin (generic) | 0.0290 | 0.1877 | 6.47× |
+| olanzapine (generic) | 0.0877 | 0.6689 | 7.63× |
+| pregabalin (generic) | 0.0456 | 0.3073 | 6.74× |
+| montelukast (generic) | 0.0431 | 0.1702 | 3.95× |
+| aripiprazole (generic) | 0.1225 | 1.5266 | 12.46× |
+| clopidogrel (generic) | 0.0458 | 0.1769 | 3.86× |
+| sumatriptan (generic) | 0.4229 | 4.0728 | 9.63× |
+| losartan (generic) | 0.0223 | 0.1415 | 6.35× |
+| alendronate (generic) | 0.2563 | 0.8522 | 3.32× |
+| valsartan (generic) | 0.0795 | 0.3559 | 4.47× |
+| levothyroxine (generic) | 0.1151 | 0.3696 | 3.21× |
+| **Median (generic, n=14)** | | | **5.37×** |
 
-**Brands: median Part D ÷ NADAC = 1.00×.** Two independent federal sources landing this close is the strongest available evidence that the brand prices are being read correctly.
+## Manual verification
 
-**Generics: median Part D ÷ NADAC = 5.22×.** This divergence is not an error, and it is the single most important caveat in this report. A dispensing fee and pharmacy margin are roughly fixed per prescription, so against a four-cent acquisition cost they dominate completely. 
+1. Run `python price_compare.py compare <rxcui>` to inspect the candidates and selected records.
+2. Check both application and product numbers in [Orange Book products.txt](https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files).
+3. Look up each NDC, effective date and pricing unit in the same [CMS NADAC weekly file](https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey).
 
-> A 99% saving in NADAC acquisition cost therefore does **not** become a 99% saving for a patient or a payer. Part D shows the realised per-unit cost of a cheap generic running about 5× its acquisition cost.
-
-## How to verify a row by hand
-
-1. `python price_compare.py compare <rxcui>` prints every group member, its application number and its NADAC price.
-2. `python substitutability.py judge <rxcui_a> <rxcui_b>` shows why two of them are grade A, citing the Orange Book `TE_Code` field.
-3. Look the price up at <https://data.medicaid.gov/dataset/dfa2ab14-06c2-457a-9e36-5cb6d80f8d93> using the NDC printed by step 1.
-
-## Known limitations
-
-1. **Acquisition cost only.** NADAC excludes rebates, 340B pricing, dispensing fees and every insurance-side adjustment. A 99% acquisition-cost saving does not translate into a 99% saving for a specific patient.
-2. **Brand baseline selection.** The originator is the Orange Book reference-listed drug where one is flagged, otherwise the highest-priced NADAC brand-classified product in the group. Regulatory status alone is not used: LEVO-T holds its own NDA but is priced as a generic, so keying on `Appl_Type = N` would pick it as the Synthroid baseline and report a 0% saving.
-3. **Strength-matched, not course-matched.** Prices compare like strengths. A true cost-per-course would need dosing frequency and duration, which are not in NADAC or the Orange Book.
-4. **Single point in time.** NADAC is a weekly survey; the prices here are the most recent row per NDC at build time.
-5. **Part D comparison is name-matched, not NDC-matched.** Part D reports by brand and generic name aggregated over all strengths, so the ratio is a magnitude check, not a like-for-like price.
+These figures describe a point in time. They cannot establish course duration, the suitability of treatment, or how much a patient will pay.

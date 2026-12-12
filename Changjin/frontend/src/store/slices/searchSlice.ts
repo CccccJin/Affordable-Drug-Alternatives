@@ -1,19 +1,14 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
-export interface PropertyFilters {
-  molWeightMin?: number;
-  molWeightMax?: number;
-  logpMin?: number;
-  logpMax?: number;
-  hBondDonors?: number;
-  hBondAcceptors?: number;
-}
+import type { PropertyFilters } from '../../types/api';
+export type { PropertyFilters };
 
 export interface SearchHistory {
   id: string;
   query: string;
   timestamp: number;
   type: 'smiles' | 'name';
+  filters?: PropertyFilters;
 }
 
 interface SearchState {

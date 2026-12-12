@@ -24,8 +24,8 @@ export const RegionalPriceChart: React.FC = () => {
 
   return (
     <ChartCard
-      title="Price holds up across regions & payers"
-      caption="The alternative stays consistently cheaper in every health system studied — evidence the saving is structural, not a one-off."
+      title="Regional figures in the original case studies"
+      caption="These manually collected figures describe only the regions and payment methods shown."
       footnote={`${series.basis}. Figures are list/net prices from README regional tables.`}
       delay={0.15}
       action={

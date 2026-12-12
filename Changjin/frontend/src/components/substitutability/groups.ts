@@ -1,42 +1,43 @@
-import type { EquivalenceGroup } from '../../types/api';
+import type { EquivalenceGroup, PricedMember } from '../../types/api';
 
-/**
- * The brand-to-generic switch a group represents, or null when it has none.
- *
- * The brand baseline is the *dearest* brand-classified product, matching the
- * export's own choice (`export_frontend.py`): taking the cheapest would
- * understate what a switch is worth. The cheapest generic is the first
- * non-brand member, which the export already sorted to the front.
- *
- * Returns null unless the export also computed a saving, so the UI can never
- * present a percentage this function derived from a different pair than the
- * one the Python layer priced.
- *
- * That pair lives inside one pricing unit -- $/EA and $/ML do not compare, so
- * the export picks a unit and names it in `savingPricingUnit`. Members priced
- * in any other unit are not candidates: taking the dearest brand across all of
- * them can return a brand from one unit and a generic from another, and the
- * caller renders their difference beside a percentage derived from neither.
- */
-export const switchPair = (group: EquivalenceGroup) => {
-  const allPriced = group.members.filter(m => m.acquisitionCost !== null);
-  const units = new Set(allPriced.map(m => m.pricingUnit));
-  // A payload predating `savingPricingUnit` -- a cached one, during the
-  // rollout -- cannot say which unit answered. Where every priced member
-  // shares a unit there is nothing to disambiguate and the old behaviour is
-  // already correct; where they do not, the pair is unknowable and saying so
-  // beats guessing.
-  const priced = group.savingPricingUnit === null
-      || group.savingPricingUnit === undefined
-    ? (units.size <= 1 ? allPriced : [])
-    : allPriced.filter(m => m.pricingUnit === group.savingPricingUnit);
-  const brands = priced.filter(m => m.isBrand);
-  const generics = priced.filter(m => !m.isBrand);
-  const brand = brands.length ? brands[brands.length - 1] : null;
-  const generic = generics.length ? generics[0] : null;
-  return group.savingPercent !== null && brand && generic ? { brand, generic } : null;
+export const productId = (m: Pick<PricedMember, 'applicationNumber' | 'productNumber'>) =>
+  [m.applicationNumber, m.productNumber].filter(Boolean).join('/');
+
+const codes = (member: PricedMember) => member.teCode.split(',').map(c => c.trim())
+  .filter(c => /^(?:AB\d*|AA)$/.test(c));
+
+/** Even a cached pre-split group must never imply a transitive TE finding. */
+export const sharedCodes = (members: PricedMember[]) => {
+  if (members.length < 2) return [];
+  return codes(members[0]).filter(code => members.every(m => codes(m).includes(code)));
 };
 
-/** Stable React key: the four fields the export groups on. */
+export const groupCode = (group: EquivalenceGroup) => {
+  const shared = sharedCodes(group.members);
+  if (group.sharedCode && !shared.includes(group.sharedCode)) return undefined;
+  return group.sharedCode ?? shared[0];
+};
+
+export const switchPair = (group: EquivalenceGroup) => {
+  if (!Number.isFinite(group.savingPercent) || !groupCode(group)) return null;
+  const allPriced = group.members.filter(m => m.acquisitionCost !== null && m.acquisitionCost > 0);
+  const units = new Set(allPriced.map(m => m.pricingUnit));
+  const unit = group.savingPricingUnit ?? (units.size === 1 ? allPriced[0]?.pricingUnit : null);
+  if (!unit) return null;
+  const priced = allPriced.filter(m => m.pricingUnit === unit);
+  const brands = priced.filter(m => m.isBrand);
+  const generic = priced.filter(m => !m.isBrand)
+    .sort((a, b) => a.acquisitionCost! - b.acquisitionCost!)[0];
+  if (brands.length !== 1 || !generic) return null;
+  const brand = brands[0];
+  if (group.sharedCode) {
+    if ([brand, generic].some(m => !m.productNumber || !m.ndc || !m.effectiveDate)
+        || productId(brand) === productId(generic)) return null;
+    const delta = (1 - generic.acquisitionCost! / brand.acquisitionCost!) * 100;
+    if (Math.abs(delta - group.savingPercent!) > 0.050001) return null;
+  }
+  return { brand, generic };
+};
+
 export const groupKey = (group: EquivalenceGroup): string =>
-  `${group.ingredient}|${group.dosageForm}|${group.route}|${group.strength}`;
+  [group.ingredient, group.dosageForm, group.route, group.strength, group.sharedCode].join('|');

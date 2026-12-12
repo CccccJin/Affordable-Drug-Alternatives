@@ -304,7 +304,8 @@ class TestCoverageAgainstRealData:
     """
 
     @pytest.fixture(scope="class")
-    def measured(self):
+    @staticmethod
+    def measured():
         from dose_form.coverage import DB, distinct_strings, measure
 
         if not DB.exists():

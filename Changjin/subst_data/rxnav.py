@@ -97,7 +97,8 @@ class RxNavREST:
 
     source = "RxNav REST API (rxnav.nlm.nih.gov)"
 
-    def __init__(self, cache_path: Path | None = None, offline: bool = False):
+    def __init__(self, cache_path: Path | None = None, offline: bool = False, *, strict: bool = False):
+        self.strict = strict
         self.cache = _Cache(cache_path or (CACHE_DIR / "rxnav_cache.sqlite"))
         self.offline = offline
         self._last_call = 0.0
@@ -110,6 +111,8 @@ class RxNavREST:
         if hit is not None:
             return hit
         if self.offline:
+            if self.strict:
+                raise ValueError(f"RxNav response missing from the offline cache: {path}")
             return {}
         gap = time.time() - self._last_call
         if gap < _MIN_INTERVAL:

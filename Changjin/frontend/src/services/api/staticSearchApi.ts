@@ -121,6 +121,7 @@ interface CompoundCorpus {
 }
 
 let compoundsCache: CompoundCorpus | null = null;
+let corpusInFlight: Promise<CompoundCorpus> | null = null;
 let descriptorsLoaded = false;
 let descriptorsInFlight: Promise<void> | null = null;
 
@@ -130,24 +131,50 @@ const baseUrl = (): string => import.meta.env?.BASE_URL ?? '/';
 
 const dataUrl = () => `${baseUrl()}data/compounds.json`;
 
-const simulateDelay = (ms: number = 120): Promise<void> =>
-  new Promise(resolve => setTimeout(resolve, ms));
-
 const normalize = (value: string): string =>
   value.trim().toLowerCase().replace(/\s+/g, ' ');
 
 const normalizeSmiles = (value: string): string =>
-  value.trim().toLowerCase().replace(/\s+/g, '');
+  value.trim(); // In SMILES, c is aromatic carbon and C is aliphatic.
 
-const nameAliases: Record<string, string> = {
-  paracetamol: 'acetaminophen',
+export class AmbiguousCompoundName extends Error {
+  readonly choices: ResolveResponse[];
+
+  constructor(choices: ResolveResponse[], partial = false) {
+    super(partial ? 'Select a matching compound or enter a complete name or ChEMBL ID.'
+      : 'Multiple compounds match this name. Select a ChEMBL ID or refine your search.');
+    this.choices = choices;
+  }
+}
+
+type Synonyms = Record<string, string[]>;
+let synonymRequest: Promise<Synonyms> | undefined;
+declare const __COMPOUNDS_SHA__: string;
+
+const loadSynonyms = async () => {
+  if (!synonymRequest) {
+    synonymRequest = fetch(baseUrl() + 'data/synonyms.json', { cache: 'no-cache' }).then(async response => {
+      if (!response.ok) throw new Error('ChEMBL synonyms are unavailable. Retry or use a ChEMBL ID.');
+      const data = await response.json();
+      if (!data.aliases || (typeof __COMPOUNDS_SHA__ !== 'undefined' && data.compounds_sha256 !== __COMPOUNDS_SHA__)) {
+        throw new Error('Compound names are from a different release. Refresh to retry.');
+      }
+      return data.aliases as Synonyms;
+    }).catch(error => {
+      synonymRequest = undefined;
+      throw error;
+    });
+  }
+  return synonymRequest;
 };
 
 const loadCompounds = async (): Promise<CompoundCorpus> => {
-  if (compoundsCache) {
-    return compoundsCache;
-  }
+  if (compoundsCache) return compoundsCache;
+  if (!corpusInFlight) corpusInFlight = fetchCompounds().finally(() => { corpusInFlight = null; });
+  return corpusInFlight;
+};
 
+const fetchCompounds = async (): Promise<CompoundCorpus> => {
   const response = await fetch(dataUrl());
   if (!response.ok) {
     throw new Error(`Could not load static compound data (${response.status})`);
@@ -238,10 +265,10 @@ export const loadDescriptors = async (): Promise<void> => {
 /** Search results are snapshots; enrich existing results after the deferred load. */
 export const withLoadedDescriptors = (compounds: Compound[]): Compound[] => {
   if (!descriptorsLoaded || !compoundsCache) return compounds;
-  const wanted = new Set(compounds.map(c => c.chembl_id));
-  const records = new Map(compoundsCache.records.filter(c => wanted.has(c.chembl_id)).map(c => [c.chembl_id, c]));
+  const { byId, records } = compoundsCache;
   return compounds.map(compound => {
-    const record = records.get(compound.chembl_id);
+    const row = byId.get(normalize(compound.chembl_id));
+    const record = row === undefined ? undefined : records[row];
     if (!record) return compound;
     const enriched = { ...compound };
     for (const key of Object.values(DESCRIPTOR_FIELDS)) {
@@ -257,14 +284,14 @@ export const hasDescriptors = (): boolean => descriptorsLoaded;
 /**
  * The corpus row a query names outright, or -1.
  *
- * Matching is exact — normalised case and whitespace, nothing more — because
+ * Only names and IDs are case-folded. SMILES are exact because
  * deciding that two *different* SMILES strings denote the same molecule is
  * precisely the job that needs RDKit. A miss here is not an answer, only a
  * decision to go and load it.
  */
 const exactCorpusRow = (corpus: CompoundCorpus, query: string): number => {
   const asSmiles = normalizeSmiles(query);
-  const asName = normalize(nameAliases[normalize(query)] || query);
+  const asName = normalize(query);
 
   const row = corpus.bySmiles.get(asSmiles)
     ?? corpus.byName.get(asName)
@@ -275,8 +302,10 @@ const exactCorpusRow = (corpus: CompoundCorpus, query: string): number => {
 /** Exposed for tests; resets the module-level corpus, like its siblings. */
 export const __resetCompoundsCache = (): void => {
   compoundsCache = null;
+  corpusInFlight = null;
   descriptorsLoaded = false;
   descriptorsInFlight = null;
+  synonymRequest = undefined;
 };
 
 /**
@@ -313,9 +342,14 @@ const hasActiveFilter = (filters?: PropertyFilters): boolean =>
 const queryFingerprint = async (
   query: string,
   fingerprints: FingerprintCorpus,
-  compounds: CompoundCorpus
+  compounds: CompoundCorpus,
+  structureOnly: boolean,
 ): Promise<Uint8Array> => {
-  const row = exactCorpusRow(compounds, query);
+  let row = compounds.bySmiles.get(normalizeSmiles(query)) ?? -1;
+  if (!structureOnly && row === -1 && exactCorpusRow(compounds, query) !== -1) {
+    const resolved = await StaticSearchApi.resolveName({ name: query });
+    row = compounds.byId.get(normalize(resolved.chembl_id)) ?? -1;
+  }
   if (row !== -1) {
     const { bytesPerRecord } = fingerprints.geometry;
     return fingerprints.bits.subarray(row * bytesPerRecord, (row + 1) * bytesPerRecord);
@@ -325,7 +359,7 @@ const queryFingerprint = async (
   try {
     return await rdkitService.getMorganFingerprint(query, { radius, nBits });
   } catch (error) {
-    if (!(error instanceof InvalidSmilesError)) {
+    if (structureOnly || !(error instanceof InvalidSmilesError)) {
       throw error;
     }
     // Not a structure and not an exact corpus name. resolveName throws its own
@@ -342,7 +376,7 @@ interface ScoredCorpus {
   corpus: FingerprintCorpus;
 }
 
-const scoreAgainstCorpus = async (query: string): Promise<ScoredCorpus> => {
+const scoreAgainstCorpus = async (query: string, structureOnly = false): Promise<ScoredCorpus> => {
   const [compounds, fingerprints] = await Promise.all([
     loadCompounds(),
     loadFingerprintCorpus(),
@@ -358,7 +392,7 @@ const scoreAgainstCorpus = async (query: string): Promise<ScoredCorpus> => {
     );
   }
 
-  const fingerprint = await queryFingerprint(query, fingerprints, compounds);
+  const fingerprint = await queryFingerprint(query, fingerprints, compounds, structureOnly);
   return {
     compounds: compounds.records,
     scores: scoreCorpus(fingerprints, fingerprint),
@@ -464,17 +498,7 @@ const buildPostProcessing = (
     }));
 
   return {
-    // Property values are passed through. `|| 0` here used to turn a compound
-    // with no recorded weight into one weighing zero.
-    ranked_candidates: page.slice(0, 20).map(entry => ({
-      ...entry.compound,
-      molecular_weight: entry.compound.molecular_weight ?? 0,
-      logp: entry.compound.logp ?? 0,
-      h_bond_donors: entry.compound.h_bond_donors ?? 0,
-      h_bond_acceptors: entry.compound.h_bond_acceptors ?? 0,
-      rotatable_bonds: entry.compound.rotatable_bonds ?? 0,
-      aromatic_rings: entry.compound.aromatic_rings ?? 0,
-    })),
+    ranked_candidates: page.slice(0, 20).map(entry => ({ ...entry.compound })),
     filtered_out: filteredOut,
     clusters,
     recommendations: clusters.slice(0, 5).map(cluster => ({
@@ -491,14 +515,14 @@ const buildPostProcessing = (
 };
 
 const toProperties = (compound: StaticCompoundRecord): CalculatedProperties => ({
-  mw: compound.molecular_weight || 0,
-  logp: compound.logp || 0,
-  hbd: compound.h_bond_donors || 0,
-  hba: compound.h_bond_acceptors || 0,
-  psa: compound.polar_surface_area || 0,
-  rtb: compound.rotatable_bonds || 0,
-  heavy_atoms: compound.heavy_atoms || 0,
-  aromatic_rings: compound.aromatic_rings || 0,
+  mw: compound.molecular_weight ?? null,
+  logp: compound.logp ?? null,
+  hbd: compound.h_bond_donors ?? null,
+  hba: compound.h_bond_acceptors ?? null,
+  psa: compound.polar_surface_area ?? null,
+  rtb: compound.rotatable_bonds ?? null,
+  heavy_atoms: compound.heavy_atoms ?? null,
+  aromatic_rings: compound.aromatic_rings ?? null,
 });
 
 export class StaticSearchApi {
@@ -519,7 +543,7 @@ export class StaticSearchApi {
     // keep every compound, and report that nothing had been filtered.
     if (hasActiveFilter(request.filters)) await loadDescriptors();
 
-    const { compounds, scores, corpus } = await scoreAgainstCorpus(request.smiles);
+    const { compounds, scores, corpus } = await scoreAgainstCorpus(request.smiles, request.structureOnly);
 
     let bestSimilarity = 0;
     const kept: { compound: Compound; row: number }[] = [];
@@ -582,40 +606,44 @@ export class StaticSearchApi {
   }
 
   static async resolveName(request: ResolveRequest): Promise<ResolveResponse> {
-    await simulateDelay();
-    const corpus = await loadCompounds();
-    const requestedName = normalize(nameAliases[normalize(request.name)] || request.name);
-
-    // Exact matches are O(1). The substring fallback still walks the corpus,
-    // but over names normalised once at load rather than re-normalising 84,818
-    // strings per call, and only when both exact lookups have already missed.
-    let row = corpus.byName.get(requestedName) ?? corpus.byId.get(requestedName);
-    if (row === undefined) {
-      row = corpus.normalizedNames.findIndex(
-        name => name.length > 0 && name.includes(requestedName));
-      if (row === -1) row = undefined;
-    }
-    const compound = row === undefined ? undefined : corpus.records[row];
-
-    if (!compound) {
-      throw new Error(`Could not resolve chemical name from static data: ${request.name}`);
-    }
-
-    return {
-      name: compound.pref_name || request.name,
-      smiles: compound.smiles,
-      chembl_id: compound.chembl_id,
+    const name = normalize(request.name);
+    if (!name) throw new Error('Enter a chemical name or ChEMBL ID.');
+    const [corpus, aliases] = await Promise.all([
+      loadCompounds(), /^chembl\d+$/.test(name) ? Promise.resolve<Synonyms>({}) : loadSynonyms(),
+    ]);
+    const asChoice = (row: number): ResolveResponse => {
+      const m = corpus.records[row];
+      return { name: m.pref_name || m.chembl_id, smiles: m.smiles, chembl_id: m.chembl_id };
     };
+    const id = corpus.byId.get(name);
+    if (id !== undefined) return asChoice(id);
+    const ids = Object.hasOwn(aliases, name) ? aliases[name] : [];
+    const rows = new Set<number>();
+    for (const chembl of ids) {
+      const row = corpus.byId.get(normalize(chembl));
+      if (row === undefined) throw new Error('A ChEMBL synonym points outside the current corpus.');
+      rows.add(row);
+    }
+    const exact = corpus.byName.get(name);
+    if (exact !== undefined) rows.add(exact);
+    if (rows.size === 1) return asChoice([...rows][0]);
+    if (rows.size > 1) throw new AmbiguousCompoundName([...rows].map(asChoice));
+    // A fragment is useful for discovery, but never identifies a molecule by itself.
+    for (let i = 0; i < corpus.normalizedNames.length && rows.size < 6; i++) {
+      if (corpus.normalizedNames[i].includes(name)) rows.add(i);
+    }
+    if (rows.size) throw new AmbiguousCompoundName([...rows].map(asChoice), rows.size === 1);
+    throw new Error(`Could not resolve chemical name from static data: ${request.name}`);
   }
 
   static async calculateProperties(request: PropertyCalculationRequest): Promise<CalculatedProperties> {
-    await simulateDelay();
     const corpus = await loadCompounds();
     // Was a linear find over every record; the index answers it outright.
     const row = corpus.bySmiles.get(normalizeSmiles(request.smiles));
     const compound = row === undefined ? undefined : corpus.records[row];
 
     if (compound) {
+      await loadDescriptors();
       return toProperties(compound);
     }
 
@@ -640,7 +668,6 @@ export class StaticSearchApi {
   }
 
   static async getFilterableProperties(): Promise<string[]> {
-    await simulateDelay();
 
     return [
       'molecular_weight',
@@ -654,29 +681,16 @@ export class StaticSearchApi {
   }
 
   static async visualizeMolecule(smiles: string): Promise<string> {
-    await simulateDelay();
 
-    const width = 250;
-    const height = 200;
-
-    return `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-      <rect width="100%" height="100%" fill="#f8f9fa" stroke="#dee2e6" stroke-width="1"/>
-      <circle cx="60" cy="80" r="20" fill="#007bff" stroke="#0056b3" stroke-width="2"/>
-      <circle cx="120" cy="80" r="18" fill="#28a745" stroke="#1e7e34" stroke-width="2"/>
-      <circle cx="180" cy="80" r="16" fill="#dc3545" stroke="#bd2130" stroke-width="2"/>
-      <line x1="80" y1="80" x2="102" y2="80" stroke="#6c757d" stroke-width="3"/>
-      <line x1="138" y1="80" x2="164" y2="80" stroke="#6c757d" stroke-width="3"/>
-      <text x="125" y="140" text-anchor="middle" font-family="Arial" font-size="12" fill="#495057">
-        ${smiles.length > 20 ? smiles.substring(0, 20) + '...' : smiles}
-      </text>
-      <text x="125" y="160" text-anchor="middle" font-family="Arial" font-size="10" fill="#6c757d">
-        Static data preview
-      </text>
-    </svg>`;
+    const molecule = await rdkitService.getMolecule(smiles);
+    try {
+      return rdkitService.getSVG(molecule, { width: 250, height: 200 });
+    } finally {
+      molecule.delete();
+    }
   }
 
   static async healthCheck(): Promise<{ status: string }> {
-    await simulateDelay();
 
     return {
       status: 'healthy',

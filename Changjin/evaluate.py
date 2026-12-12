@@ -44,7 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from subst_data import evalset as ES  # noqa: E402
-from subst_data.grade import Adjudicator, te_subgroups  # noqa: E402
+from subst_data.grade import Adjudicator, equivalent_codes  # noqa: E402
 from subst_data.structures import build as build_structures  # noqa: E402
 
 CACHE = Path(__file__).resolve().parent / "subst_data" / "cache"
@@ -126,9 +126,12 @@ def is_ab_equivalent(a, b) -> bool:
         return False
     if a["strength_key"] != b["strength_key"]:
         return False
-    sa, sb = te_subgroups(a["te_code"]), te_subgroups(b["te_code"])
-    shared = sa & sb
-    return bool(shared) and any(c.startswith("AB") for c in shared)
+    for field in ("ingredient", "strength"):
+        if field in a.keys() or field in b.keys():
+            if field not in a.keys() or field not in b.keys() or not a[field] or a[field] != b[field]:
+                return False
+    return bool(equivalent_codes(a["te_code"], ab_only=True)
+                & equivalent_codes(b["te_code"], ab_only=True))
 
 
 # --------------------------------------------------------------- evaluation
@@ -180,8 +183,8 @@ class Evaluator:
         kmax = max(k_values)
 
         for p in positives:
-            q = self._product(p["appl_a"], p["ingredient_a"], p["strength_a"])
-            t = self._product(p["appl_b"], p["ingredient_b"], p["strength_b"])
+            q = self._product(p, "a")
+            t = self._product(p, "b")
             if q is None or t is None:
                 continue
             evaluated += 1
@@ -211,15 +214,21 @@ class Evaluator:
             "max_products_sharing_moiety": max(tie_sizes) if tie_sizes else None,
         }
 
-    def _product(self, appl_no, ingredient_key, strength):
-        rows = self.by_appl.get(appl_no) or []
-        for r in rows:
-            if r["ingredient_key"] == ingredient_key and r["strength"] == strength:
-                return r
-        for r in rows:
-            if r["ingredient_key"] == ingredient_key:
-                return r
-        return rows[0] if rows else None
+    def _product(self, pair, side):
+        """Pin the labelled product before scoring. Never substitute another strength."""
+        rows = [r for r in self.by_appl.get(pair["appl_" + side], [])
+                if r["ingredient_key"] == pair["ingredient_" + side]
+                and r["strength"] == pair["strength_" + side]]
+        number = pair.get("product_" + side)
+        if number:
+            rows = [r for r in rows if r["product_no"] == number]
+        elif len(rows) > 1:
+            # Legacy manifests retain the labelled trade names but lack product
+            # numbers. One application may include both immediate and delayed release.
+            names = pair.get("note", "").split(" vs ", 1)
+            if len(names) == 2:
+                rows = [r for r in rows if r["trade_name"] == names[0 if side == "a" else 1]]
+        return rows[0] if len(rows) == 1 else None
 
     # -- layer 2 -----------------------------------------------------------
     def layer2(self, progress=True) -> dict:
@@ -277,44 +286,68 @@ class Evaluator:
         independently, so a mapping fault (wrong strength, wrong dosage form,
         wrong equivalence group) shows up as a miss rather than being hidden.
 
-        Ranking is by NADAC unit price, because the product's purpose is finding
-        a cheaper equivalent.
+        Use acquisition cost only when the query and candidate both have
+        verified packages with a common pricing unit. Otherwise use stable
+        FDA IDs so a regulatory test can proceed without inferring a saving.
         """
         try:
             from price_compare import PriceComparator
             pc = PriceComparator(adjudicator=self.adj)
-        except Exception:
+        except RuntimeError:
             pc = None
 
         positives = [p for p in self.pairs if p["stratum"] == "positive"]
         seen, cases = set(), []
         for p in positives:
-            key = (p["appl_a"], p["ingredient_a"], p["strength_a"])
+            key = (p["appl_a"], p.get("product_a") or p["rxcui_a"], p["ingredient_a"], p["strength_a"])
             if key in seen:
                 continue
             seen.add(key)
             cases.append(p)
 
-        correct = no_rec = 0
+        correct = no_rec = unavailable = conflicts = ranked_by_cost = 0
         details = []
         for i, p in enumerate(cases, 1):
             if progress and i % 25 == 0:
                 print(f"    end-to-end {i}/{len(cases)} ...", flush=True)
-            q = self._product(p["appl_a"], p["ingredient_a"], p["strength_a"])
+            q = self._product(p, "a")
             if q is None:
+                unavailable += 1
                 continue
             _side, members = self.adj.a_grade_group(p["rxcui_a"])
-            cands = [m for m in members
-                     if not (m["appl_no"] == q["appl_no"]
-                             and m["product_no"] == q["product_no"])]
+            # A legacy label can combine the RxCUI of one presentation with
+            # the FDA product of another. Count the miss without suggesting a
+            # candidate for the wrong formulation.
+            matched = next((m for m in members if m["appl_no"] == q["appl_no"]
+                            and m["product_no"] == q["product_no"]), None)
+            if members and matched is None:
+                conflicts += 1
+                no_rec += 1
+                details.append({"query": q["trade_name"], "query_rxcui": p["rxcui_a"],
+                                "top1": None, "correct": False,
+                                "reason": "labelled product absent from resolved query group"})
+                continue
+            cands = [m for m in members if m is not matched]
             if not cands:
                 no_rec += 1
                 details.append({"query": q["trade_name"], "query_rxcui": p["rxcui_a"],
                                 "top1": None, "correct": False,
                                 "reason": "adjudicator returned no grade-A alternative"})
                 continue
-            ranked = sorted(cands, key=lambda r: (self._price(pc, r), r["appl_no"]))
-            top = ranked[0]
+            anchor = pc._price_product(matched) if pc else None
+            comparable = []
+            if anchor and anchor.priced:
+                for item in cands:
+                    quote = pc._price_product(item)
+                    if (quote.priced and anchor.pricing_unit == quote.pricing_unit
+                            and equivalent_codes(anchor.te_code) & equivalent_codes(quote.te_code)):
+                        comparable.append((quote.acquisition_cost, item))
+            if comparable:
+                ranked_by_cost += 1
+                _, top = min(comparable, key=lambda pair: (
+                    pair[0], pair[1]["appl_no"], pair[1]["product_no"]))
+            else:
+                top = min(cands, key=lambda r: (r["appl_no"], r["product_no"]))
             ok = is_ab_equivalent(q, top)
             correct += ok
             details.append({"query": q["trade_name"], "query_rxcui": p["rxcui_a"],
@@ -325,25 +358,15 @@ class Evaluator:
         wrong = [d for d in details if not d["correct"] and d.get("top1")]
         return {
             "queries": n,
+            "unavailable_labels": unavailable,
+            "query_conflicts": conflicts,
+            "ranked_by_acquisition_cost": ranked_by_cost,
             "top1_correct": correct,
             "top1_accuracy": correct / n if n else None,
             "no_recommendation": no_rec,
             "examples": details[:12],
             "failures": wrong[:12],
         }
-
-    @staticmethod
-    def _price(pc, row) -> float:
-        if pc is None:
-            return float("inf")
-        try:
-            r = pc.conn.execute(
-                "SELECT MIN(n.acquisition_cost) p FROM ndc_product np "
-                "JOIN nadac_acquisition_cost n ON n.ndc9 = np.ndc9 WHERE np.appl_no = ?",
-                (row["appl_no"],)).fetchone()
-            return r["p"] if r and r["p"] is not None else float("inf")
-        except Exception:
-            return float("inf")
 
 
 def main(argv=None):

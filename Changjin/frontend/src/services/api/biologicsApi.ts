@@ -1,3 +1,4 @@
+import { releaseInfo, type WireRelease } from './release.ts';
 import type {
   BiologicFamily,
   BiologicMember,
@@ -17,20 +18,22 @@ import type {
 // --- wire format -----------------------------------------------------------
 interface WireMember {
   b: string; a: string; t: string; m: string; lt: string;
-  g: 'reference' | 'A' | 'B'; rule: string;
+  g: BiologicMember['grade']; rule: string;
+  no?: string; date?: string; ndc?: string; device?: string;
   r: string; df: string; s: string;
   p: number | null; u: string | null; ref: string | null;
 }
 interface WireSaving {
   u: string; from: string; fp: number; to: string; tp: number;
   g: 'A' | 'B'; sv: number;
+  fn: string; tn: string; s: string; device: string; rule: string;
 }
 interface WireGroup {
   i: string; n: number; ref: string | null; b5: boolean;
   sav: WireSaving[]; mem: WireMember[];
 }
 interface WirePayload {
-  meta: {
+  meta: WireRelease & {
     purple_book: string; generated: string;
     cost_basis: string;
     coverage: {
@@ -45,6 +48,10 @@ interface WirePayload {
 const expandMember = (m: WireMember): BiologicMember => ({
   blaNumber: m.b,
   applicationNumber: m.a,
+  productNumber: m.no,
+  ndc: m.ndc,
+  effectiveDate: m.date,
+  device: m.device,
   tradeName: m.t,
   applicant: m.m,
   licenseType: m.lt,
@@ -61,6 +68,11 @@ const expandMember = (m: WireMember): BiologicMember => ({
 const expandSaving = (s: WireSaving): BiologicSaving => ({
   pricingUnit: s.u,
   fromName: s.from,
+  fromNdc: s.fn,
+  toNdc: s.tn,
+  strength: s.s,
+  device: s.device,
+  rule: s.rule,
   fromPrice: s.fp,
   toName: s.to,
   toPrice: s.tp,
@@ -68,16 +80,38 @@ const expandSaving = (s: WireSaving): BiologicSaving => ({
   savingPercent: s.sv,
 });
 
-const expandFamily = (g: WireGroup): BiologicFamily => ({
-  molecule: g.i,
-  memberCount: g.n,
-  referenceProduct: g.ref,
-  followOnsUndetermined: g.b5,
-  savings: g.sav.map(expandSaving),
-  members: g.mem.map(expandMember),
-});
+const expandFamily = (g: WireGroup): BiologicFamily => {
+  const refs = g.mem.filter(m => m.lt === '351(a)');
+  const named = g.ref && refs.length && refs.every(m => m.t === g.ref) ? g.ref : null;
+  const members = g.mem.map(m => {
+    const expanded = expandMember(m);
+    if ((named && m.lt === '351(a)' && m.g === 'reference') ||
+        (named && m.ref === named && m.no &&
+         ((m.rule === 'A3' && m.g === 'A' && m.lt === '351(k) Interchangeable') ||
+          (m.rule === 'B4' && m.g === 'B' && m.lt === '351(k) Biosimilar')))) return expanded;
+    return { ...expanded, grade: 'unverified' as const, rule: '' };
+  });
+  const savings = g.sav.filter(s => {
+    if (!named || !s.fn || !s.tn || s.from !== named || !(s.fp > s.tp && s.tp > 0)) return false;
+    const a = members.find(m => m.ndc === s.fn);
+    const b = members.find(m => m.ndc === s.tn);
+    return a && b && a.blaNumber !== b.blaNumber && a.grade === 'reference'
+      && a.tradeName === s.from && b.tradeName === s.to && b.rule && b.rule === s.rule
+      && b.grade === s.g && a.strength === b.strength && b.strength === s.s
+      && a.device === b.device && b.device === s.device && a.route === b.route
+      && a.dosageForm === b.dosageForm && a.effectiveDate && b.effectiveDate
+      && a.pricingUnit === s.u && b.pricingUnit === s.u
+      && a.acquisitionCost === s.fp && b.acquisitionCost === s.tp
+      && Math.abs((1 - s.tp / s.fp) * 100 - s.sv) <= 0.050001;
+  }).map(expandSaving);
+  return {
+    molecule: g.i, memberCount: members.length, referenceProduct: named,
+    followOnsUndetermined: Boolean(named && g.b5), savings, members,
+  };
+};
 
 const expandMeta = (m: WirePayload['meta']): BiologicsMeta => ({
+  ...releaseInfo(m),
   purpleBook: m.purple_book,
   generated: m.generated,
   costBasis: m.cost_basis,
@@ -99,7 +133,7 @@ export const loadBiologics = async (): Promise<BiologicsData> => {
   if (inFlight) return inFlight;
 
   inFlight = (async () => {
-    const response = await fetch(`${baseUrl()}data/biologics.json`);
+    const response = await fetch(`${baseUrl()}data/biologics.json`, { cache: 'no-cache' });
     if (!response.ok) {
       throw new Error(`Could not load biologics data (${response.status})`);
     }
@@ -141,8 +175,14 @@ export const lookupBiologics = (
 ): BiologicFamily[] => {
   if (!name) return [];
   const indices = data.nameIndex[indexKey(name)];
-  if (!indices) return [];
-  return indices.map(i => data.families[i]).filter(Boolean);
+  if (!Array.isArray(indices)) return [];
+  const key = indexKey(name);
+  return indices.map(i => data.families[i]).filter(Boolean).map(family => {
+    if (key === indexKey(family.molecule) || key === indexKey(family.referenceProduct ?? '')) {
+      return family;
+    }
+    return { ...family, savings: family.savings.filter(s => indexKey(s.toName) === key) };
+  });
 };
 
 /**

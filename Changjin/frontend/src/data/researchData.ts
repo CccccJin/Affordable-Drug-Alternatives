@@ -157,29 +157,14 @@ export const REGIONAL_SERIES: RegionalSeries[] = [
    Derived headline metrics for the Key Findings panel
 -------------------------------------------------------------------------- */
 
-const savingsValues = COST_COMPARISONS.map(savingsPct);
-
+// Historical README case studies only. The deployed lookup has separate FDA and CMS records.
 export const HEADLINE = {
   areas: COST_COMPARISONS.length,
-  avgSavings: Math.round(savingsValues.reduce((a, b) => a + b, 0) / savingsValues.length),
-  maxSavings: Math.max(...savingsValues),
-  maxSavingsArea: COST_COMPARISONS[savingsValues.indexOf(Math.max(...savingsValues))].area,
-  /** Full ChEMBL 35 export record count (Changjin/frontend/public/data metadata) */
-  compounds: 42231,
+  annual: COST_COMPARISONS.filter(item => item.basis === 'annual').length,
+  course: COST_COMPARISONS.filter(item => item.basis === 'course').length,
 };
 
-/* --------------------------------------------------------------------------
-   Methodology & data-source trust signals (from Changjin API README + sources)
--------------------------------------------------------------------------- */
-
-export const METHODOLOGY = [
-  'RDKit Morgan fingerprints',
-  'Tanimoto similarity',
-  'ChemBERTa embeddings',
-  'Butina clustering',
-  'CNS MPO drug-likeness',
-  'ChEMBL 35 · DuckDB',
-];
+export const METHODOLOGY = ['Historical cost ranges', 'Midpoints within each case'];
 
 export const DATA_SOURCES = [
   'OECD Mental Health',

@@ -219,3 +219,37 @@ describe('switchPair', () => {
     expect(pair.brand.tradeName).toBe('BRAND-EA');
   });
 });
+
+describe('specific product lookup', () => {
+  it('narrows only plain masses and never guesses a strength or release form', async () => {
+    const data = await loadSubstitutability();
+    expect(lookupGroups(data, ' Lipitor  40 mg ').map(g => g.strength)).toEqual(['EQ 40MG BASE']);
+    expect(lookupGroups(data, 'Lipitor 10mg')).toHaveLength(1);
+    expect(lookupGroups(data, 'Lipitor 0.01 g')).toHaveLength(1);
+    expect(lookupGroups(data, 'Lipitor 40 mcg')).toHaveLength(0);
+    expect(lookupGroups(data, 'Lipitor 40 mg/ml')).toHaveLength(0);
+    expect(lookupGroups(data, 'Lipitor 40 mg XR')).toHaveLength(0);
+    expect(lookupGroups(data, 'Lipitor 30 mg')).toHaveLength(0);
+  });
+
+  it('rejects a disjoint TE group and never advertises a negative saving', async () => {
+    const data = await loadSubstitutability();
+    const group = data.groups[0];
+    const mixed = { ...group, members: group.members.map(m => ({
+      ...m, teCode: m.isBrand ? 'AB1' : 'AB2',
+    })) };
+    expect(switchPair(mixed)).toBeNull();
+    const higher = { ...group, savingPercent: -22 };
+    expect(topSavings({ ...data, groups: [mixed, higher] })).toEqual([]);
+  });
+
+  it('preserves unpriced brand evidence without lending it a different baseline', async () => {
+    const data = await loadSubstitutability();
+    const group = data.groups[0];
+    const unpriced = { ...group.members[2], tradeName: 'OTHER', acquisitionCost: null };
+    const [hit] = lookupGroups({ ...data, nameIndex: { OTHER: [0] },
+      groups: [{ ...group, members: [...group.members, unpriced] }] }, 'OTHER');
+    expect(hit.members).toContain(unpriced);
+    expect(switchPair(hit)).toBeNull();
+  });
+});

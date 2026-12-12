@@ -109,6 +109,9 @@ beforeEach(() => {
   const packed = blob();
   global.fetch = jest.fn((url: unknown) => {
     const href = String(url);
+    if (href.endsWith('synonyms.json')) {
+      return Promise.resolve({ ok: true, json: async () => ({ aliases: {} }) });
+    }
     if (href.endsWith('metadata.json')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve(metadata) });
     }
@@ -367,6 +370,9 @@ describe('corpus lookups do not scan', () => {
     const { proxied, reads, reset } = countingCorpus(2000);
     global.fetch = jest.fn((url: unknown) => {
       const href = String(url);
+      if (href.endsWith('synonyms.json')) {
+        return Promise.resolve({ ok: true, json: async () => ({ aliases: {} }) });
+      }
       if (href.endsWith('compounds.json')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(proxied) });
       }
@@ -408,4 +414,85 @@ describe('StaticSearchApi.searchAI', () => {
       /not available in the static build/
     );
   });
+});
+
+describe('case-sensitive molecular notation', () => {
+  it('keeps aromatic and saturated rings separate in names, structures and properties', async () => {
+    const fetchFiles = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      // Two distinct precomputed vectors suffice to check row identity.
+      if (String(input).endsWith('compounds.json')) return { ok: true, json: async () => [
+        { id: 'R1', n: 'Cyclohexane', s: 'C1CCCCC1' },
+        { id: 'R2', n: 'Benzene', s: 'c1ccccc1' },
+      ] };
+      if (String(input).endsWith('descriptors.json')) return { ok: true, json: async () => ({
+        fields: ['mw', 'ar'], rows: [[84.16, 0], [78.11, 1]],
+      }) };
+      return fetchFiles(input);
+    }) as unknown as typeof fetch;
+    const resolved = await StaticSearchApi.resolveName({ name: 'bENZeNe' });
+    for (const smiles of ['benzene', resolved.smiles, '  c1ccccc1  ']) {
+      const hit = await StaticSearchApi.search({ smiles });
+      expect(hit.results[0].chembl_id).toBe('R2');
+    }
+    expect((await StaticSearchApi.search({ smiles: 'C1CCCCC1' })).results[0].chembl_id).toBe('R1');
+    expect((await StaticSearchApi.calculateProperties({ smiles: 'c1ccccc1' })).mw).toBe(78.11);
+    expect((await StaticSearchApi.calculateProperties({ smiles: 'C1CCCCC1' })).mw).toBe(84.16);
+  });
+
+  it('rejects a fragment matching multiple names and an empty input', async () => {
+    await expect(StaticSearchApi.resolveName({ name: 'a' })).rejects.toThrow(/multiple/i);
+    await expect(StaticSearchApi.resolveName({ name: '  ' })).rejects.toThrow(/name/i);
+  });
+});
+
+describe('compound search shared by submission, history and the results route', () => {
+  it('reuses the same result and isolates structure, filters and query changes', async () => {
+    const { QueryClient } = await import('@tanstack/react-query');
+    const { compoundQuery, searchParamsFor, readFilters } = await import('../hooks/useSearch');
+    const client = new QueryClient();
+    const params = searchParamsFor('Aspirin', 'name', false, { molWeightMax: 99 });
+    const first = await client.fetchQuery(compoundQuery('Aspirin', 'name', false));
+    const again = await client.fetchQuery(compoundQuery('Aspirin', 'name', false, {}));
+    expect(again).toBe(first);
+    const filtered = await client.fetchQuery(compoundQuery('Aspirin', 'name', false, readFilters(params)));
+    expect(filtered.count).toBe(0);
+    expect(first.count).toBeGreaterThan(0);
+    await expect(client.fetchQuery(compoundQuery('Aspirin', 'smiles', false))).rejects.toThrow();
+    const other = await client.fetchQuery(compoundQuery('CCO', 'smiles', false));
+    expect(other.results[0].chembl_id).toBe('CHEMBL545');
+    client.clear();
+  });
+});
+
+it('uses ChEMBL synonyms and requests an explicit ID for an ambiguous exact name', async () => {
+  const fallback = global.fetch;
+  global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+    if (String(url).endsWith('compounds.json')) return { ok: true, json: async () => [
+      { id: 'CHEMBL1', n: 'NITROASPIRIN', s: 'CCO' },
+      { id: 'CHEMBL25', n: 'VAZALORE', s: 'CC(=O)Oc1ccccc1C(=O)O' },
+    ] };
+    if (String(url).endsWith('synonyms.json')) return { ok: true, json: async () => ({
+      aliases: { aspirin: ['CHEMBL25'], vazalore: ['CHEMBL1', 'CHEMBL25'] },
+    }) };
+    return fallback(url);
+  }) as unknown as typeof fetch;
+  expect((await StaticSearchApi.resolveName({ name: 'Aspirin' })).chembl_id).toBe('CHEMBL25');
+  expect((await StaticSearchApi.resolveName({ name: 'chembl25' })).chembl_id).toBe('CHEMBL25');
+  await expect(StaticSearchApi.resolveName({ name: 'VAZALORE' })).rejects.toMatchObject({
+    choices: [{ chembl_id: 'CHEMBL1' }, { chembl_id: 'CHEMBL25' }],
+  });
+});
+
+it('retains unknown descriptors in post-processing and never replaces a missing value with zero', async () => {
+  const fallback = global.fetch;
+  global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+    if (String(url).endsWith('descriptors.json')) return { ok: true, json: async () => ({
+      fields: ['mw', 'hbd'], rows: [[null, 0], [180.16, 1]],
+    }) };
+    return fallback(url);
+  }) as unknown as typeof fetch;
+  const result = await StaticSearchApi.search({ smiles: 'CCO', enable_post_processing: true });
+  expect(result.post_processed?.ranked_candidates[0].molecular_weight).toBeNull();
+  expect(await StaticSearchApi.calculateProperties({ smiles: 'CCO' })).toMatchObject({ mw: null, hbd: 0 });
 });

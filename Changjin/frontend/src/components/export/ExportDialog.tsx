@@ -23,6 +23,8 @@ import { Download as DownloadIcon, FileDownload as FileIcon } from '@mui/icons-m
 import type { Compound } from '../../types/api';
 import { ExportService, type ExportFormat, type ExportOptions } from '../../services/export/ExportService';
 
+import { loadDescriptors, withLoadedDescriptors } from '../../services/api/staticSearchApi';
+
 interface ExportDialogProps {
   compounds: Compound[];
   open: boolean;
@@ -62,7 +64,9 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         filename: `chemical_search_results_${new Date().toISOString().split('T')[0]}`,
       };
 
-      const result = await ExportService.exportCompounds(compounds, options);
+      if (includeProperties) await loadDescriptors();
+      const rows = includeProperties ? withLoadedDescriptors(compounds) : compounds;
+      const result = await ExportService.exportCompounds(rows, options);
 
       if (result.skipped.length > 0) {
         setNotice(

@@ -1,3 +1,4 @@
+import { releaseInfo, type WireRelease } from './release.ts';
 import type { AtcClass, AtcData, AtcMember, RuleEntry } from '../../types/api';
 
 /**
@@ -21,7 +22,7 @@ interface WireMember {
 }
 interface WireGroup { c: string; n: string; np: number; mem: WireMember[] }
 interface WirePayload {
-  meta: {
+  meta: WireRelease & {
     source: string; generated: string;
     rule?: string; rules?: Record<string, RuleEntry>;
     cost_basis: string;
@@ -59,13 +60,14 @@ export const loadAtcClasses = async (): Promise<AtcData> => {
   if (inFlight) return inFlight;
 
   inFlight = (async () => {
-    const response = await fetch(`${baseUrl()}data/atc_classes.json`);
+    const response = await fetch(`${baseUrl()}data/atc_classes.json`, { cache: 'no-cache' });
     if (!response.ok) {
       throw new Error(`Could not load ATC class data (${response.status})`);
     }
     const wire = (await response.json()) as WirePayload;
     cache = {
       meta: {
+        ...releaseInfo(wire.meta),
         source: wire.meta.source,
         generated: wire.meta.generated,
         rule: wire.meta.rule,
@@ -113,8 +115,10 @@ export const lookupAtcClasses = (
   if (!name) return [];
   const key = indexKey(name);
 
+  if (!key) return [];
+  if (/^[A-Z]\d{2}[A-Z]{2}$/.test(key)) return data.classes.filter(c => c.code === key);
   const exact = data.nameIndex[key];
-  if (exact) return exact.map(i => data.classes[i]).filter(Boolean);
+  if (Array.isArray(exact)) return exact.map(i => data.classes[i]).filter(Boolean);
 
   // "ATORVASTATIN" should still reach "ATORVASTATIN CALCIUM".
   const seen = new Set<number>();

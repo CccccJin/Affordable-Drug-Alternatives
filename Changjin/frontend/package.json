@@ -10,6 +10,7 @@
     "lint:fix": "eslint . --ext ts,tsx --fix",
     "preview": "vite preview",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:e2e": "node --test e2e/browser.mjs",
     "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:coverage": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "type-check": "tsc -b --noEmit"
@@ -54,6 +55,7 @@
     "jest": "^30.2.0",
     "jest-environment-jsdom": "^30.2.0",
     "jsdom": "^27.0.0",
+    "playwright-core": "1.60.0",
     "prettier": "^3.6.2",
     "ts-jest": "^29.4.4",
     "typescript": "~5.8.3",

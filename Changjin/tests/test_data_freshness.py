@@ -14,18 +14,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from check_data_freshness import STALE_DAYS, check, main  # noqa: E402
+from check_data_freshness import EXTRACTS, STALE_DAYS, check, main, snapshot_id  # noqa: E402
 
 
 def write_extract(directory: Path, filename: str, generated: str) -> None:
     (directory / filename).write_text(
-        json.dumps({"meta": {"generated": generated}}), encoding="utf-8"
+        json.dumps({"meta": {
+            "generated": generated, "snapshot": "one",
+            "sources": {name: {"date": generated, "retrieved": generated, "sha256": "a" * 64}
+                        for name in EXTRACTS[filename][1]},
+        }}), encoding="utf-8"
     )
 
 
 def build(tmp_path: Path, generated: str = "2027-01-01") -> Path:
     write_extract(tmp_path, "substitutability.json", generated)
     write_extract(tmp_path, "biologics.json", generated)
+    write_extract(tmp_path, "atc_classes.json", generated)
+    data = {name: json.loads((tmp_path / name).read_text()) for name in EXTRACTS}
+    snapshot = snapshot_id(data)
+    for name, payload in data.items():
+        payload["meta"]["snapshot"] = snapshot
+        (tmp_path / name).write_text(json.dumps(payload))
     return tmp_path
 
 
@@ -34,7 +44,7 @@ def test_a_current_extract_is_not_flagged(tmp_path):
     report = check(today=date(2027, 2, 1), data_dir=tmp_path)
 
     assert all(not row["stale"] for row in report)
-    assert [row["days"] for row in report] == [31, 31]
+    assert [row["days"] for row in report] == [31, 31, 31]
 
 
 def test_the_threshold_is_the_boundary(tmp_path):
@@ -66,8 +76,32 @@ def test_each_extract_carries_the_command_that_rebuilds_it(tmp_path):
     report = check(today=date(2027, 1, 2), data_dir=tmp_path)
     by_file = {row["file"]: row["rebuild"] for row in report}
 
-    assert "price_compare.py export" in by_file["substitutability.json"]
-    assert "export-biologics" in by_file["biologics.json"]
+    assert set(by_file) == {"substitutability.json", "biologics.json", "atc_classes.json"}
+    assert set(by_file.values()) == {"python refresh_extracts.py"}
+
+
+def test_reexporting_old_sources_or_mixing_snapshots_cannot_pass(tmp_path):
+    build(tmp_path)
+    path = tmp_path / "atc_classes.json"
+    payload = json.loads(path.read_text())
+    payload["meta"]["sources"]["rxnav"]["date"] = "2025-06-15"
+    path.write_text(json.dumps(payload))
+    report = check(today=date(2027, 1, 2), data_dir=tmp_path)
+    assert [row["file"] for row in report if row["stale"]] == ["atc_classes.json"]
+    build(tmp_path)
+    payload = json.loads(path.read_text())
+    payload["meta"]["snapshot"] = "different"
+    path.write_text(json.dumps(payload))
+    assert any(row["stale"] for row in check(today=date(2027, 1, 2), data_dir=tmp_path))
+
+
+def test_missing_or_malformed_source_dates_are_not_current(tmp_path):
+    build(tmp_path)
+    (tmp_path / "biologics.json").write_text('{"meta":{"generated":"2027-01-01"}}')
+    (tmp_path / "substitutability.json").write_text('{"meta":{"generated":"broken"}}')
+    report = check(today=date(2027, 1, 2), data_dir=tmp_path)
+    assert [row["file"] for row in report if row["stale"]] == [
+        "substitutability.json", "biologics.json"]
 
 
 def test_the_two_extracts_are_checked_independently(tmp_path):
@@ -93,3 +127,17 @@ def test_the_committed_extracts_are_currently_fresh():
 def test_the_cli_exits_zero_only_when_everything_is_current(capsys):
     assert main([]) == 0
     assert "All extracts are under" in capsys.readouterr().out
+
+
+def test_changing_a_release_record_or_losing_source_hashes_fails_closed(tmp_path):
+    build(tmp_path)
+    path = tmp_path / "biologics.json"
+    payload = json.loads(path.read_text())
+    payload["groups"] = [{"i": "altered after release"}]
+    path.write_text(json.dumps(payload))
+    assert any(row["stale"] for row in check(today=date(2027, 1, 2), data_dir=tmp_path))
+    build(tmp_path)
+    payload = json.loads(path.read_text())
+    payload["meta"]["sources"]["purple_book"].pop("sha256", None)
+    path.write_text(json.dumps(payload))
+    assert any(row["stale"] for row in check(today=date(2027, 1, 2), data_dir=tmp_path))

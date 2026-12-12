@@ -174,13 +174,13 @@ def build_fingerprints(smiles_by_key: dict[str, str]):
     return fps, parents, failed
 
 
-def build(force: bool = False):
+def build(force: bool = False, *, db_path: Path = DB_PATH, out: Path = STRUCT_PKL):
     """Resolve structures and fingerprints; cache to disk."""
-    if STRUCT_PKL.exists() and not force:
-        with STRUCT_PKL.open("rb") as fh:
+    if out.exists() and not force:
+        with out.open("rb") as fh:
             return pickle.load(fh)
 
-    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     ing = orange_book_ingredients(conn)
     print(f"  {len(ing):,} single-ingredient Orange Book actives", flush=True)
@@ -194,8 +194,8 @@ def build(force: bool = False):
 
     payload = {"ingredients": ing, "smiles": smiles, "parents": parents,
                "fps": fps, "failed": failed}
-    STRUCT_PKL.parent.mkdir(parents=True, exist_ok=True)
-    with STRUCT_PKL.open("wb") as fh:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as fh:
         pickle.dump(payload, fh)
     return payload
 

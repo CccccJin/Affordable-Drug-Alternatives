@@ -54,7 +54,7 @@ describe('SubstitutabilityPanel', () => {
     expect(screen.getAllByText('19.114').length).toBeGreaterThan(0);
     expect(screen.getAllByText('0.03704').length).toBeGreaterThan(0);
     expect(screen.getByText(/99\.8%/)).toBeInTheDocument();
-    expect(screen.getByText('Grade A')).toBeInTheDocument();
+    expect(screen.getByText('A1 · AB')).toBeInTheDocument();
   });
 
   it('always renders the acquisition-cost disclaimer alongside a price', async () => {
@@ -100,7 +100,7 @@ describe('SubstitutabilityPanel', () => {
   it('explains why there is no data instead of rendering an empty panel', async () => {
     renderPanel('SOME RESEARCH COMPOUND');
     await waitFor(() =>
-      expect(screen.getByText(/No FDA therapeutic-equivalence data/i)).toBeInTheDocument(),
+      expect(screen.getByText(/No match in the loaded Orange Book index/i)).toBeInTheDocument(),
     );
     expect(screen.getByText(/Purple\s+Book/i)).toBeInTheDocument();
     expect(screen.queryAllByText('LIPITOR')).toHaveLength(0);
@@ -138,7 +138,7 @@ describe('a gap is never phrased as a finding', () => {
   it('says the data is missing, not that a relationship was ruled out', async () => {
     renderPanel('NOT-IN-THE-ORANGE-BOOK');
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/no FDA therapeutic-equivalence data/i);
+    expect(alert.textContent).toMatch(/no match in the loaded Orange Book index/i);
     expect(alert.textContent).not.toMatch(
       /no relationship|not related|unrelated|not substitutable/i,
     );

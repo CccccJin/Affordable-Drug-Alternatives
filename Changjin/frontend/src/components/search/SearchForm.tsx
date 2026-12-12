@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   Link as MuiLink,
   TextField,
@@ -25,18 +25,14 @@ import {
   setLoading,
   setError,
 } from '../../store/slices/searchSlice';
-import { useCompoundSearch } from '../../hooks/useSearch';
+import { searchParamsFor, useCompoundSearch } from '../../hooks/useSearch';
 import { AdvancedPropertyFilters } from '../filters/AdvancedPropertyFilters';
-/**
- * Below the fold and the only thing on this page that pulls in recharts, so it
- * is fetched after the search box is usable rather than before it appears.
- */
-const ResearchResults = lazy(() =>
-  import('../research/ResearchResults').then(m => ({ default: m.ResearchResults })));
 import { brand, serifStack } from '../../styles/theme';
+import { AmbiguousCompoundName } from '../../services/api/staticSearchApi';
+import type { ResolveResponse } from '../../types/api';
+import { NameChoices } from './NameChoices';
 import { useCorpusSize } from '../../hooks/useCorpusSize';
 import { ScrollNarrative } from '../landing/ScrollNarrative';
-import { WhenVisible } from '../common/WhenVisible';
 
 export const SearchForm: React.FC = () => {
   const theme = useTheme();
@@ -46,15 +42,15 @@ export const SearchForm: React.FC = () => {
   const searchState = useSelector((state: RootState) => state.search);
 
   const workspaceRef = useRef<HTMLElement | null>(null);
+  const [choices, setChoices] = useState<ResolveResponse[]>([]);
   const [localQuery, setLocalQuery] = useState(searchState.query);
   const [localSearchType, setLocalSearchType] = useState(searchState.searchType);
   const useAI = false;
-  const [showResearch, setShowResearch] = useState(false);
   const [localFilters, setLocalFilters] = useState<Record<string, number | undefined>>(
     searchState.filters as Record<string, number | undefined>
   );
 
-  const { searchBySMILES, searchByName, isLoading } = useCompoundSearch();
+  const { run, isLoading } = useCompoundSearch();
   const corpusSize = useCorpusSize();
 
   const enterWorkspace = useCallback(() => {
@@ -64,9 +60,10 @@ export const SearchForm: React.FC = () => {
     });
   }, [isReducedMotion]);
 
-  const handleSearch = async () => {
+  const handleSearch = async (input = localQuery) => {
     if (isLoading || searchState.isLoading) return;
-    if (!localQuery.trim()) {
+    setChoices([]);
+    if (!input.trim()) {
       dispatch(setError('Please enter a search term'));
       return;
     }
@@ -75,27 +72,14 @@ export const SearchForm: React.FC = () => {
     dispatch(setError(null));
 
     try {
-      if (localSearchType === 'smiles') {
-        await searchBySMILES(localQuery, useAI, localFilters);
-      } else {
-        await searchByName(localQuery, useAI, localFilters);
-      }
-
-      dispatch(
-        addToHistory({
-          query: localQuery,
-          type: localSearchType,
-        })
-      );
-
-      const params = new URLSearchParams({
-        query: localQuery,
-        type: localSearchType,
-        ai: useAI.toString(),
-      });
-
+      const params = searchParamsFor(input, localSearchType, useAI, localFilters);
+      await run(params);
+      dispatch(addToHistory({
+        query: input.trim(), type: localSearchType, filters: localFilters,
+      }));
       navigate(`/results?${params.toString()}`);
     } catch (searchError) {
+      if (searchError instanceof AmbiguousCompoundName) setChoices(searchError.choices);
       dispatch(
         setError(searchError instanceof Error ? searchError.message : 'Search failed')
       );
@@ -226,8 +210,12 @@ export const SearchForm: React.FC = () => {
             }}
           >
             {searchState.error && (
-              <Alert severity="error" sx={{ mb: 3 }} onClose={() => dispatch(setError(null))}>
+              <Alert severity={choices.length ? 'info' : 'error'} sx={{ mb: 3 }} onClose={() => dispatch(setError(null))}>
                 {searchState.error}
+                {choices.length > 0 && <NameChoices choices={choices} onPick={id => {
+                  setLocalQuery(id);
+                  void handleSearch(id);
+                }} />}
               </Alert>
             )}
 
@@ -271,7 +259,10 @@ export const SearchForm: React.FC = () => {
               fullWidth
               label={localSearchType === 'smiles' ? 'SMILES string' : 'Compound name'}
               value={localQuery}
-              onChange={(e) => setLocalQuery(e.target.value)}
+              onChange={event => {
+                setLocalQuery(event.target.value);
+                if (searchState.error) dispatch(setError(null));
+              }}
               placeholder={
                 localSearchType === 'smiles'
                   ? 'e.g. CC(=O)OC1=CC=CC=C1C(=O)O'
@@ -299,12 +290,17 @@ export const SearchForm: React.FC = () => {
               variant="contained"
               size="large"
               startIcon={<SearchIcon />}
-              onClick={handleSearch}
+              onClick={() => void handleSearch()}
               disabled={isLoading || !localQuery.trim()}
               fullWidth
               sx={{ py: 1.6, fontSize: '1.02rem' }}
             >
               {isLoading ? 'Searching…' : 'Search compounds'}
+            </Button>
+            <Button component={RouterLink} fullWidth variant="outlined" sx={{ mt: 1.5, py: 1.25 }}
+              to={localSearchType === 'name' && localQuery.trim()
+                ? '/alternatives?drug=' + encodeURIComponent(localQuery.trim()) : '/alternatives'}>
+              Look up FDA products by name or strength
             </Button>
           </Paper>
 
@@ -325,11 +321,6 @@ export const SearchForm: React.FC = () => {
               </Button>
             ))}
           </Stack>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Looking for FDA-rated equivalents? Open the{' '}
-            <MuiLink component={RouterLink} to="/alternatives">therapeutic equivalence lookup</MuiLink>.
-          </Typography>
-
           {/* Advanced Property Filters */}
           <Box className="anim-fade-up anim-delay-3">
             <AdvancedPropertyFilters
@@ -343,19 +334,13 @@ export const SearchForm: React.FC = () => {
           <Box component="details" sx={{ color: 'text.secondary', mb: 2 }}>
             <Box component="summary" sx={{ cursor: 'pointer', py: 1 }}>How search works</Box>
             <Typography variant="body2">
-              Morgan/Tanimoto structural similarity runs in your browser. Coverage is a named ChEMBL subset. Similarity does not establish therapeutic equivalence. This is not medical advice.
+              Morgan/Tanimoto structural similarity runs in your browser on a named ChEMBL subset.
+              Use the <MuiLink component={RouterLink} to="/alternatives">therapeutic equivalence lookup</MuiLink>{' '}
+              for FDA records. Structural similarity alone cannot establish equivalence. This is not medical advice.
             </Typography>
           </Box>
-          <Button onClick={() => setShowResearch(v => !v)} aria-expanded={showResearch} aria-controls="research-results">
-            {showResearch ? 'Hide research overview' : 'Explore the research'}
-          </Button>
-          {showResearch && (
-            <Box id="research-results">
-              <WhenVisible minHeight={400}>
-                <Suspense fallback={<Box sx={{ py: 8 }} />}><ResearchResults /></Suspense>
-              </WhenVisible>
-            </Box>
-          )}
+          <MuiLink variant="body2" href="https://github.com/CccccJin/Affordable-Drug-Alternatives/blob/main/Changjin/README.md"
+            target="_blank" rel="noreferrer">Project methods and data sources</MuiLink>
         </Box>
       </Box>
     </>

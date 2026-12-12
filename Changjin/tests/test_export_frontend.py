@@ -24,9 +24,12 @@ SCHEMA = """
 CREATE TABLE ob_product (
     appl_no TEXT, trade_name TEXT, applicant TEXT, te_code TEXT,
     ingredient_key TEXT, dosage_form TEXT, route TEXT, strength_key TEXT,
-    mkt_type TEXT
+    mkt_type TEXT, product_no TEXT DEFAULT '001',
+    ingredient TEXT GENERATED ALWAYS AS (ingredient_key),
+    strength TEXT GENERATED ALWAYS AS (strength_key)
 );
 CREATE TABLE ndc_product (ndc9 TEXT, appl_no TEXT, active_ingredients TEXT);
+CREATE TABLE ndc_package (ndc11 TEXT PRIMARY KEY, ndc9 TEXT, starts TEXT, ends TEXT);
 CREATE TABLE nadac_acquisition_cost (
     ndc9 TEXT, acquisition_cost REAL, pricing_unit TEXT, classification TEXT
 );
@@ -51,7 +54,7 @@ def conn():
     connection.executescript(SCHEMA)
 
     connection.executemany(
-        "INSERT INTO ob_product VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO ob_product VALUES (?,?,?,?,?,?,?,?,?,'001')",
         [
             ("NDA020702", "LIPITOR", "UPJOHN", "AB",
              "ATORVASTATIN CALCIUM", "TABLET", "ORAL", "EQ 40MG BASE", "RX"),
@@ -83,9 +86,21 @@ def conn():
     )
     connection.executemany(
         "INSERT INTO build_stat VALUES (?,?,?)",
-        [("nadac", "price_as_of", "2026-08-26"),
+        [("nadac", "as_of", "2026-08-26"),
          ("openfda_ndc", "export_date", "2026-08-28")],
     )
+    connection.executescript("""
+        ALTER TABLE ndc_product ADD COLUMN brand_name TEXT;
+        ALTER TABLE ndc_product ADD COLUMN dosage_form TEXT;
+        ALTER TABLE ndc_product ADD COLUMN route TEXT;
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN ndc11 TEXT;
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN effective_date TEXT DEFAULT '2026-08-26';
+        UPDATE nadac_acquisition_cost SET ndc11=ndc9 || '01';
+        UPDATE ndc_product SET (brand_name,dosage_form,route) =
+          (SELECT trade_name,dosage_form,route FROM ob_product WHERE ob_product.appl_no=ndc_product.appl_no);
+    """)
+    connection.execute("INSERT INTO ndc_package SELECT ndc11,ndc9,'2000-01-01','9999-12-31' "
+                       "FROM nadac_acquisition_cost")
     yield connection
     connection.close()
 
@@ -180,7 +195,7 @@ def mixed_unit_conn():
     connection.row_factory = sqlite3.Row
     connection.executescript(SCHEMA)
     connection.executemany(
-        "INSERT INTO ob_product VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO ob_product VALUES (?,?,?,?,?,?,?,?,?,'001')",
         [("NDA030001", "BRANDSOL", "MAKER", "AB",
           "SOMEDRUG", "SOLUTION", "ORAL", "50MG/ML", "RX"),
          ("ANDA030002", "SOMEDRUG", "GENCO", "AB",
@@ -198,9 +213,21 @@ def mixed_unit_conn():
     )
     connection.executemany(
         "INSERT INTO build_stat VALUES (?,?,?)",
-        [("nadac", "price_as_of", "2026-08-26"),
+        [("nadac", "as_of", "2026-08-26"),
          ("openfda_ndc", "export_date", "2026-08-28")],
     )
+    connection.executescript("""
+        ALTER TABLE ndc_product ADD COLUMN brand_name TEXT;
+        ALTER TABLE ndc_product ADD COLUMN dosage_form TEXT;
+        ALTER TABLE ndc_product ADD COLUMN route TEXT;
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN ndc11 TEXT;
+        ALTER TABLE nadac_acquisition_cost ADD COLUMN effective_date TEXT DEFAULT '2026-08-26';
+        UPDATE nadac_acquisition_cost SET ndc11=ndc9 || '01';
+        UPDATE ndc_product SET (brand_name,dosage_form,route) =
+          (SELECT trade_name,dosage_form,route FROM ob_product WHERE ob_product.appl_no=ndc_product.appl_no);
+    """)
+    connection.execute("INSERT INTO ndc_package SELECT ndc11,ndc9,'2000-01-01','9999-12-31' "
+                       "FROM nadac_acquisition_cost")
     yield connection
     connection.close()
 
@@ -235,3 +262,66 @@ def test_coverage_counts_savings_under_one_name_only(conn):
     cov = build_payload(conn)["meta"]["coverage"]
     assert cov["with_acquisition_cost_saving"] == 1
     assert "with_savings" not in cov
+
+
+def test_a_multicode_product_does_not_connect_disjoint_subgroups(conn):
+    conn.execute("UPDATE ob_product SET te_code='AB1' WHERE appl_no='NDA020702'")
+    conn.execute("UPDATE ob_product SET te_code='AB2' WHERE appl_no='ANDA090548'")
+    # A brand and a generic with no code in common never support a difference.
+    assert not build_payload(conn)["groups"]
+    conn.execute("INSERT INTO ob_product VALUES "
+                 "('ANDA654321','BOTH','CO','AB1,AB2','ATORVASTATIN CALCIUM',"
+                 "'TABLET','ORAL','EQ 40MG BASE','RX','001')")
+    payload = build_payload(conn)
+    assert {g["code"]: {m["a"] for m in g["mem"]} for g in payload["groups"]} == {
+        "AB1": {"NDA020702", "ANDA654321"},
+        "AB2": {"ANDA090548", "ANDA654321"}}
+    assert all(g["sv"] is None for g in payload["groups"])
+    assert len(payload["name_index"]["LIPITOR"]) == 1
+
+
+def test_oral_aa_uses_a2_and_cannot_be_mixed_with_ab(conn):
+    conn.execute("UPDATE ob_product SET te_code='AA'")
+    group = only_group(build_payload(conn))
+    assert (group["code"], group["rule"]) == ("AA", "A2")
+    conn.execute("UPDATE ob_product SET te_code='AB' WHERE appl_no='NDA020702'")
+    assert not build_payload(conn)["groups"]
+
+
+def test_amounts_have_a_package_and_a_date_and_require_correct_dose(conn):
+    brand = next(m for m in only_group(build_payload(conn))["mem"] if m["b"])
+    assert (brand["no"], brand["ndc"], brand["date"]) == ("001", "00001000101", "2026-08-26")
+    for bad in ("40 mg/5mL", "40 mg/24h", "40 mg/2", ""):
+        conn.execute("UPDATE ndc_product SET active_ingredients=? WHERE ndc9='000010001'",
+                     (ingredients(bad),))
+        assert only_group(build_payload(conn))["sv"] is None
+
+
+@pytest.mark.parametrize("column,value", [
+    ("brand_name", "OTHER"), ("route", "TOPICAL"), ("dosage_form", "TABLET, EXTENDED RELEASE"),
+    ("active_ingredients", '[{"strength":"40mg/1"},{"strength":"20mg/1"}]'),
+    ("active_ingredients", '[{"name":"SIMVASTATIN","strength":"40mg/1"}]'),
+    ("active_ingredients", '[{"strength":"40mg/1"}]'),
+])
+def test_ambiguous_quotes_are_omitted_without_losing_fda_members(conn, column, value):
+    conn.execute(f"UPDATE ndc_product SET {column}=? WHERE ndc9='000010001'", (value,))
+    group = only_group(build_payload(conn))
+    assert group["sv"] is None
+    assert len(group["mem"]) == 2
+    assert next(m for m in group["mem"] if m["t"] == "LIPITOR")["p"] is None
+
+
+def test_disclaimer_and_rules_share_the_python_catalogue(conn):
+    from subst_data.nadac import NADAC_DISCLAIMER
+    from subst_data.grade import catalogue_payload
+    meta = build_payload(conn)["meta"]
+    assert meta["cost_disclaimer"] == NADAC_DISCLAIMER
+    assert meta["rules"] == catalogue_payload(["A1", "A2", "B3"])
+
+
+@pytest.mark.parametrize("change", ["ndc11='00001000109'", "ends='2026-08-25'", "starts='2026-08-27'"])
+def test_exact_package_must_be_listed_for_the_survey_date(conn, change):
+    conn.execute(f"UPDATE ndc_package SET {change} WHERE ndc9='000010001'")
+    group = only_group(build_payload(conn))
+    assert group["sv"] is None
+    assert next(m for m in group["mem"] if m["t"] == "LIPITOR")["p"] is None

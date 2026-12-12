@@ -1,24 +1,22 @@
-"""Precompute the substitutability + price data the frontend needs.
+"""Build the site's Orange Book product groups and NADAC acquisition costs.
 
-The frontend deploys to static GitHub Pages, so it cannot reach the 504 MB
-sqlite database, the RxNav API or Python RDKit. It does not have to: given one
-month's Orange Book and one week's NADAC, every AB-equivalence group and every
-price is a fixed fact. Precomputing moves that dependency to build time, which
-is where it belongs.
-
-The result is ~1.8 MB raw and ~143 KB gzipped -- smaller than the
-``compounds.json`` the frontend already ships.
+The static site uses one group per ingredient, form, route, strength and
+shared TE code. Product and package identity are checked before any amounts
+are compared. The default CLI validates and publishes all three linked files.
 
     python price_compare.py export
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
-from .nadac import BRAND_CLASSES
+from .nadac import BRAND_CLASSES, NADAC_DISCLAIMER
+from .grade import catalogue_payload, te_subgroups
 from .structures import base_moiety
 
 CACHE = Path(__file__).resolve().parent / "cache"
@@ -26,99 +24,57 @@ DB_PATH = CACHE / "substitutability.sqlite"
 OUT_PATH = (Path(__file__).resolve().parents[1]
             / "frontend" / "public" / "data" / "substitutability.json")
 
-COST_DISCLAIMER = ("NADAC is what pharmacies pay to acquire a drug. It is not "
-                   "a copay, not a cash price, and not a reimbursement rate.")
-
-
-def _acquisition_costs(conn) -> dict[str, list[tuple]]:
-    """NADAC prices per application, each tagged with the strength it belongs to.
-
-    Application number alone is not enough to price a product. An NDA covers
-    every strength it was approved for -- Lipitor's NDA020702 spans 10, 20, 40
-    and 80 mg -- so taking ``MIN(price)`` across the application returns the
-    cheapest strength, quoting the 10 mg price against a 40 mg group. Each
-    price therefore carries the parsed strength of the NDC it came from, and
-    the caller matches it to the group.
-    """
-    from .grade import parse_strength
-
-    out: dict[str, list[tuple]] = {}
-    for r in conn.execute(
-        "SELECT np.appl_no, np.active_ingredients, n.acquisition_cost AS p, "
-        "       n.pricing_unit AS u, n.classification AS cls "
-        "FROM ndc_product np JOIN nadac_acquisition_cost n ON n.ndc9 = np.ndc9 "
-        "WHERE np.appl_no IS NOT NULL"
-    ):
-        ingredients = json.loads(r["active_ingredients"] or "[]")
-        strength = frozenset().union(
-            *(parse_strength(i.get("strength")) for i in ingredients)
-        ) if ingredients else frozenset()
-        out.setdefault(r["appl_no"], []).append(
-            (strength, r["p"], r["u"], r["cls"]))
-    return out
-
-
-def _acquisition_cost_for(entries, want) -> tuple | None:
-    """Cheapest price among a product's NDCs that match the group's strength."""
-    if not entries:
-        return None
-    matching = [e for e in entries if want and e[0] and (e[0] & want)]
-    if not matching:
-        return None
-    best = min(matching, key=lambda e: e[1])
-    return best[1], best[2], best[3]
-
 
 def build_payload(conn) -> dict:
-    from .grade import parse_strength
+    from .product_costs import product_quotes
 
-    prices = _acquisition_costs(conn)
+    prices = product_quotes(conn)
     stats = {(r["section"], r["metric"]): r for r in conn.execute("SELECT * FROM build_stat")}
 
     def note(section, metric):
         row = stats.get((section, metric))
         return row["note"] if row else ""
 
-    groups = []
-    for g in conn.execute(
-        "SELECT ingredient_key, dosage_form, route, strength_key FROM ob_product "
-        "WHERE mkt_type = 'RX' AND te_code LIKE 'AB%' "
-        "GROUP BY ingredient_key, dosage_form, route, strength_key "
-        "HAVING COUNT(*) > 1"
-    ).fetchall():
-        rows = conn.execute(
-            "SELECT appl_no, trade_name, applicant, te_code FROM ob_product "
-            "WHERE ingredient_key = ? AND dosage_form = ? AND route = ? "
-            "AND strength_key = ? AND mkt_type = 'RX' AND te_code LIKE 'AB%'",
-            (g["ingredient_key"], g["dosage_form"], g["route"], g["strength_key"]),
-        ).fetchall()
+    # A product with multiple TE codes can appear in more than one subgroup.
+    # Never take a transitive closure through a product with two codes.
+    by_code = defaultdict(list)
+    for row in conn.execute(
+        "SELECT * FROM ob_product WHERE mkt_type='RX' AND "
+        "(te_code LIKE 'AB%' OR (te_code='AA' AND route='ORAL')) "
+        "ORDER BY appl_no, product_no"
+    ):
+        for code in sorted(te_subgroups(row["te_code"])):
+            if not re.fullmatch(r"AB[0-9]*", code) and not (code == "AA" and row["route"] == "ORAL"):
+                continue
+            key = (row["ingredient"], row["dosage_form"], row["route"], row["strength"], code)
+            if all(key):
+                by_code[key].append(row)
 
-        want = parse_strength(g["strength_key"])
+    groups = []
+    for (ingredient, form, route, strength, code), rows in sorted(by_code.items()):
+        if len({r["appl_no"] for r in rows}) < 2:
+            continue
         members = []
         for r in rows:
-            priced = _acquisition_cost_for(prices.get(r["appl_no"]), want)
+            entries = prices.get((r["appl_no"], r["product_no"]))
+            priced = entries[0] if entries else None
             members.append({
-                "a": r["appl_no"], "t": r["trade_name"], "m": r["applicant"],
+                "a": r["appl_no"], "no": r["product_no"], "t": r["trade_name"], "m": r["applicant"],
                 "te": r["te_code"],
                 # Regulatory status is a poor proxy for "is this the brand":
                 # LEVO-T holds its own NDA but is priced as a generic, so keying
                 # on appl_type would pick it as the Synthroid baseline and
                 # report a 0% saving. NADAC publishes its own flag for this.
-                "b": 1 if (priced and priced[2] in BRAND_CLASSES) else 0,
-                "p": round(priced[0], 5) if priced else None,
-                "u": priced[1] if priced else None,
+                "b": 1 if (priced and priced["classification"] in BRAND_CLASSES) else 0,
+                "p": round(priced["acquisition_cost"], 5) if priced else None,
+                "u": priced["pricing_unit"] if priced else None,
+                "ndc": priced["ndc11"] if priced else None,
+                "date": priced["effective_date"] if priced else None,
             })
         members.sort(key=lambda m: (m["p"] is None, m["p"] or 0.0))
 
-        # $/EA and $/ML are each correct and their difference is meaningless,
-        # so a saving is computed inside one pricing unit. `export_biologics`
-        # already applies this rule; this branch did not, and an injectable
-        # group carrying both units produced a figure subtracting a per-each
-        # price from a per-millilitre one. Units are tried in order of how many
-        # priced members they hold, and the first that yields a saving is the
-        # one reported -- a populous unit whose dearest brand is priced at zero
-        # falls through to a smaller one. `su` names whichever unit answered,
-        # so a reader is never left inferring it.
+        # Compare only within a pricing unit. Prefer the unit with the most
+        # verified records and carry its name with the summary.
         by_unit: dict[str, list[dict]] = {}
         for member in members:
             if member["p"] is not None and member["u"]:
@@ -127,21 +83,20 @@ def build_payload(conn) -> dict:
         saving = saving_unit = None
         for unit, priced in sorted(by_unit.items(),
                                    key=lambda kv: (-len(kv[1]), kv[0])):
-            # `members` is sorted by ascending price, so each unit's slice is
-            # too: the dearest brand is last and the cheapest generic first.
+            # The first generic has the lowest acquisition cost for this unit.
             brands = [m for m in priced if m["b"]]
             generics = [m for m in priced if not m["b"]]
-            # The brand baseline is the dearest brand-classified product; taking
-            # the cheapest would understate the switch.
-            if brands and generics and brands[-1]["p"]:
-                baseline = brands[-1]["p"]
+            # Multiple possible brand baselines require an explicit user choice.
+            if len(brands) == 1 and generics and brands[0]["p"]:
+                baseline = brands[0]["p"]
                 saving = round((baseline - generics[0]["p"]) / baseline * 100, 1)
                 saving_unit = unit
                 break
 
         groups.append({
-            "i": g["ingredient_key"], "df": g["dosage_form"], "r": g["route"],
-            "s": g["strength_key"], "n": len(members), "sv": saving,
+            "i": ingredient, "df": form, "r": route,
+            "code": code, "rule": "A2" if code == "AA" else "A1",
+            "s": strength, "n": len(members), "sv": saving,
             # The pricing unit the saving was computed in. A percentage with no
             # unit behind it cannot be checked.
             "su": saving_unit, "mem": members,
@@ -157,21 +112,23 @@ def build_payload(conn) -> dict:
     # is the answer they came for.
     name_index: dict[str, list[int]] = {}
     for idx, group in enumerate(groups):
-        keys = {group["i"], base_moiety(group["i"])}
+        keys = {group["i"]}
+        if ";" not in group["i"]:
+            keys.add(base_moiety(group["i"]))
         keys.update(member["t"] for member in group["mem"])
-        for key in keys:
-            if key:
-                name_index.setdefault(key, []).append(idx)
+        for key in sorted({" ".join(k.upper().split()) for k in keys if k}):
+            name_index.setdefault(key, []).append(idx)
 
     return {
         "meta": {
             "orange_book": note("orange_book", "products_loaded") or "products.txt",
-            "nadac_week": note("nadac", "price_as_of"),
+            "nadac_week": note("nadac", "as_of") or note("nadac", "price_as_of"),
             "openfda_ndc": note("openfda_ndc", "export_date"),
             "generated": date.today().isoformat(),
             # A sentence for a reader; `cost_basis` below is the enum for a
             # caller. Neither stands in for the other.
-            "cost_disclaimer": COST_DISCLAIMER,
+            "cost_disclaimer": NADAC_DISCLAIMER,
+            "rules": catalogue_payload(["A1", "A2", "B3"]),
             # What kind of money this payload holds, for a caller rather than a
             # reader. Every figure here is NADAC, so it is one value today; it
             # is stated anyway, because a number whose basis is implied is how
@@ -191,6 +148,12 @@ def build_payload(conn) -> dict:
 
 def export(out_path: Path | None = None, db_path: Path | None = None) -> Path:
     out = Path(out_path or OUT_PATH)
+    if out.resolve() == OUT_PATH.resolve():
+        if db_path:
+            raise ValueError("An isolated export needs an explicit output outside public/data.")
+        from refresh_extracts import refresh
+        refresh(offline=CACHE)
+        return OUT_PATH
     conn = sqlite3.connect(f"file:{db_path or DB_PATH}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     payload = build_payload(conn)
@@ -212,7 +175,7 @@ def main() -> Path:
     cov = payload["meta"]["coverage"]
     print(f"Wrote {out}")
     print(f"  groups {cov['groups']:,} · members {cov['members']:,} · "
-          f"with a saving {cov['with_acquisition_cost_saving']:,}")
+          f"with comparable acquisition costs {cov['with_acquisition_cost_saving']:,}")
     print(f"  {raw / 1024 / 1024:.2f} MB raw, {gz / 1024:.0f} KB gzipped")
     return out
 

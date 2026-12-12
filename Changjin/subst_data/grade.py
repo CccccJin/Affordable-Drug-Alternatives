@@ -344,6 +344,15 @@ def dose_form_compatible(rxnorm_forms, ob_dosage_form: str | None) -> bool:
     ob = _expand_ob_form(ob_dosage_form)
     rx = " ".join(rxnorm_forms).upper()
 
+    # A tablet that must first be dispersed has a different administration form.
+    # Compare the parsed facets only for explicit tablet transformations. Other
+    # families can have incomplete RxNorm facets (e.g. "Injection").
+    if "TABLET" in ob and "TABLET" in rx:
+        from dose_form import normalize_dose_form
+        ob_basic = normalize_dose_form(ob).basic_dose_form
+        rx_basic = {normalize_dose_form(f, "rxnorm").basic_dose_form for f in rxnorm_forms}
+        if ob_basic and None not in rx_basic and ob_basic not in rx_basic:
+            return False
     ob_head = next((w for w in _FORM_WORDS if w in ob), None)
     if ob_head:
         # "INJECTABLE" and "INJECTION" name the same thing across the sources.
@@ -356,6 +365,33 @@ def dose_form_compatible(rxnorm_forms, ob_dosage_form: str | None) -> bool:
         if (qualifier in ob) != (qualifier in rx):
             return False
     return True
+
+
+def _fill_volume(name: str | None) -> float | None:
+    volume = re.match(r"^\s*(\d+(?:\.\d+)?)\s*ML\b", name or "", re.I)
+    return float(volume[1]) if volume else None
+
+
+def matches_fill_volume(rx_name: str | None, ob_strength: str | None) -> bool:
+    """Match explicit RxNorm concentrations and fill volumes independently.
+
+    The Orange Book can describe only a concentration (no package resolution).
+    Never use that to link two different explicit fill volumes.
+    """
+    volume = _fill_volume(rx_name)
+    if volume is None:
+        return True
+    from dose_form import normalize_strength
+    strength = re.sub(r"(?<=MG) (?:BASE|IRON)(?=/)", "", ob_strength or "", flags=re.I)
+    a = normalize_strength(rx_name).components
+    b = normalize_strength(strength).components
+    if len(a) != 1 or len(b) != 1 or not a[0].concentration or not b[0].concentration:
+        return False
+    if a[0].concentration != b[0].concentration:
+        return False
+    # A plain "/ML" is a pricing basis and states no fill volume.
+    fills = {float(value) for value in re.findall(r"/\s*(\d+(?:\.\d+)?)\s*ML\b", strength, re.I)}
+    return fills == {volume} if fills else b[0].total is None
 
 
 def te_subgroups(te_code: str | None) -> set[str]:
@@ -372,7 +408,13 @@ def te_subgroups(te_code: str | None) -> set[str]:
 
 
 def _is_equivalent_code(code: str) -> bool:
-    return code.startswith(TE_EQUIVALENT_PREFIXES)
+    return bool(re.fullmatch(r"AB[0-9]*|AA|AN|AO|AP|AT", code))
+
+
+def equivalent_codes(cell: str | None, *, ab_only: bool = False) -> set[str]:
+    """Exclude negative and malformed ratings before intersecting products."""
+    return {c for c in te_subgroups(cell)
+            if _is_equivalent_code(c) and (not ab_only or c.startswith("AB"))}
 
 
 @dataclass
@@ -404,6 +446,18 @@ def _rel(rule_id: str) -> tuple[str, str]:
     return (RULE_CATALOGUE[rule_id].grade, rule_id)
 
 
+def reference_key(row) -> tuple[str, str] | None:
+    """A proper name alone can identify several unrelated 351(a) products."""
+    if row["license_type"] == "351(a)":
+        proper, brand = row["proper_name_key"], row["proprietary_name"]
+    elif row["license_type"].startswith("351(k)"):
+        proper, brand = row["ref_proper_name_key"], row["ref_proprietary_name"]
+    else:
+        return None
+    brand = " ".join((brand or "").upper().split())
+    return (proper, brand) if proper and brand else None
+
+
 #: Grade and rule for a pair of Purple Book rows, or None when unrelated.
 #:
 #: Pure: it reads only the two rows. Both the pairwise adjudicator and the bulk
@@ -419,17 +473,22 @@ def biologic_relationship(ra, rb) -> tuple[str, str] | None:
            follow-ons, however interchangeable each is individually.
     ``B6`` the same proper name under separate BLAs, with no 351(k) link.
     """
-    for sub, ref in ((ra, rb), (rb, ra)):
-        if sub["ref_proper_name_key"] and sub["ref_proper_name_key"] == ref["proper_name_key"]:
+    if "bla_no" in ra.keys() and "bla_no" in rb.keys() and ra["bla_no"] and ra["bla_no"] == rb["bla_no"]:
+        return None
+    ka, kb = reference_key(ra), reference_key(rb)
+    if ka and ka == kb:
+        if all(r["license_type"].startswith("351(k)") for r in (ra, rb)):
+            return _rel("B5")
+        for sub, ref in ((ra, rb), (rb, ra)):
+            if ref["license_type"] != "351(a)" or not sub["license_type"].startswith("351(k)"):
+                continue
             if sub["is_interchangeable"]:
                 return _rel("A3")
             if sub["is_biosimilar"]:
                 return _rel("B4")
 
-    if ra["ref_proper_name_key"] and ra["ref_proper_name_key"] == rb["ref_proper_name_key"]:
-        return _rel("B5")
-
-    if ra["proper_name_key"] and ra["proper_name_key"] == rb["proper_name_key"]:
+    if (ra["license_type"] == rb["license_type"] == "351(a)" and
+            ra["proper_name_key"] and ra["proper_name_key"] == rb["proper_name_key"]):
         return _rel("B6")
 
     return None
@@ -546,20 +605,17 @@ class Adjudicator:
 
         # Narrow Orange Book rows to those matching this concept's strength.
         if side.strengths and side.ob_rows:
-            narrowed = [r for r in side.ob_rows
-                        if parse_strength(r["strength"]) & side.strengths]
-            if narrowed:
-                side.ob_rows = narrowed
+            side.ob_rows = [r for r in side.ob_rows
+                            if parse_strength(r["strength"]) & side.strengths
+                            and matches_fill_volume(side.concept.name, r["strength"])]
 
         # ... and to those whose dosage form RxNorm agrees with. An RXCUI's NDC
         # set can span several applications, and for lansoprazole 30 MG those
         # applications are a delayed-release capsule and an orally
         # disintegrating tablet -- both AB-rated, not interchangeable.
         if side.concept.dose_forms and side.ob_rows:
-            narrowed = [r for r in side.ob_rows
-                        if dose_form_compatible(side.concept.dose_forms, r["dosage_form"])]
-            if narrowed:
-                side.ob_rows = narrowed
+            side.ob_rows = [r for r in side.ob_rows
+                            if dose_form_compatible(side.concept.dose_forms, r["dosage_form"])]
 
     # -- grading -----------------------------------------------------------
     def judge(self, rxcui_a: str, rxcui_b: str) -> Verdict:
@@ -632,6 +688,9 @@ class Adjudicator:
         if not (a.ob_rows and b.ob_rows):
             return None
 
+        volumes = {_fill_volume(s.concept.name) for s in (a, b)} - {None}
+        if len(volumes) > 1:
+            return None
         best = None            # (rank, rule, fmt, evidence, caveats, confidence, details)
         for ra in a.ob_rows:
             for rb in b.ob_rows:
@@ -642,20 +701,13 @@ class Adjudicator:
                 if ra["dosage_form"] != rb["dosage_form"] or ra["route"] != rb["route"]:
                     continue
 
-                sa, sb = parse_strength(ra["strength"]), parse_strength(rb["strength"])
-                strength_known = bool(sa and sb)
-                if strength_known and sa != sb:
+                # Keep full component order, dose denominator and release context.
+                if (ra["mkt_type"] != "RX" or rb["mkt_type"] != "RX"
+                        or not ra["strength"] or ra["strength"] != rb["strength"]
+                        or ra["ingredient"] != rb["ingredient"]):
                     continue
-
                 caveats = []
                 confidence = "high"
-                if not strength_known:
-                    confidence = "medium"
-                    caveats.append(
-                        "Strength text could not be parsed on one side "
-                        f"({ra['strength']!r} vs {rb['strength']!r}); "
-                        "verify the strengths match before substituting.")
-
                 ta, tb = te_subgroups(ra["te_code"]), te_subgroups(rb["te_code"])
                 base_ev = [
                     self._ob_ev(ra, "Ingredient", ra["ingredient"]),
@@ -678,7 +730,7 @@ class Adjudicator:
                 }
 
                 shared = ta & tb
-                shared_ab = {c for c in shared if c.startswith("AB")}
+                shared_ab = {c for c in shared if c.startswith("AB") and _is_equivalent_code(c)}
                 shared_other = {c for c in shared if _is_equivalent_code(c) and c not in shared_ab}
 
                 if shared_ab:
@@ -803,36 +855,23 @@ class Adjudicator:
         if not side.ob_rows:
             return side, []
 
-        query_te: set[str] = set()
-        query_is_rld = False
-        for r in side.ob_rows:
-            query_te |= te_subgroups(r["te_code"])
-            if r["rld"] == "Yes":
-                query_is_rld = True
-
+        anchors = [r for r in side.ob_rows if r["mkt_type"] == "RX"
+                   and equivalent_codes(r["te_code"])]
+        if len({(r["ingredient"], r["dosage_form"], r["route"], r["strength"])
+                for r in anchors}) != 1:
+            return side, []
         members: dict[tuple[str, str], sqlite3.Row] = {}
-        for qr in side.ob_rows:
+        for qr in anchors:
+            query_te = equivalent_codes(qr["te_code"])
             rows = self.conn.execute(
-                "SELECT * FROM ob_product WHERE ingredient_key = ? AND dosage_form = ? "
-                "AND route = ? AND strength_key = ? AND mkt_type <> 'DISCN'",
-                (qr["ingredient_key"], qr["dosage_form"], qr["route"], qr["strength_key"]),
-            ).fetchall()
+                "SELECT * FROM ob_product WHERE ingredient_key=? AND ingredient=? "
+                "AND dosage_form=? AND route=? AND strength=? AND mkt_type='RX'",
+                (qr["ingredient_key"], qr["ingredient"], qr["dosage_form"],
+                 qr["route"], qr["strength"]),
+            )
             for r in rows:
-                codes = te_subgroups(r["te_code"])
-                same_product = (r["appl_no"] == qr["appl_no"]
-                                and r["product_no"] == qr["product_no"])
-                if same_product:
+                if query_te & equivalent_codes(r["te_code"]):
                     members[(r["appl_no"], r["product_no"])] = r
-                    continue
-                if query_te:
-                    # Both rated: they must share an equivalence subgroup.
-                    if codes & query_te and any(_is_equivalent_code(c) for c in codes & query_te):
-                        members[(r["appl_no"], r["product_no"])] = r
-                elif query_is_rld:
-                    # The reference drug itself may carry no code; generics are
-                    # rated *against* it, so an A* rating implies equivalence.
-                    if any(_is_equivalent_code(c) for c in codes):
-                        members[(r["appl_no"], r["product_no"])] = r
         return side, list(members.values())
 
     # -- Purple Book branch ------------------------------------------------
@@ -898,6 +937,10 @@ class Adjudicator:
             ev(rb, "Proper Name", rb["proper_name"]),
             ev(rb, "License Type", rb["license_type"]),
         ]
+        for row in (ra, rb):
+            base.append(ev(row, "Proprietary Name", row["proprietary_name"]))
+            if row["ref_proprietary_name"]:
+                base.append(ev(row, "Ref. Product Proprietary Name", row["ref_proprietary_name"]))
         details = {
             "a_bla": ra["bla_no"], "a_license_type": ra["license_type"],
             "a_ref_product": ra["ref_proprietary_name"],

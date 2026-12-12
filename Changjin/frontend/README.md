@@ -15,8 +15,20 @@ npm run dev
 
 ## User flows
 
-- Search defaults to a compound name; SMILES input is also available. Example
-  buttons fill the query. Property filters remain available in a disclosure.
+- Search by a ChEMBL name, synonym or case-sensitive SMILES. Ambiguous names
+  require a selection. Favorites store only ChEMBL IDs on the current device.
+  Structure search proposes candidates and cannot establish an FDA relationship.
+- In FDA products, try `Lipitor 20 mg` or `Cialis 20 mg`. Select two application
+  and product numbers to see the supporting fields, share a snapshot-specific
+  link or download JSON. Old links require re-selection after the data change.
+- WHO ATC classes can be opened by code (for example `C10AA`) or ingredient.
+  They have no cross-ingredient ranking or inferred substitution.
+- Batch review accepts up to 200 distinct public product IDs, one per line,
+  such as `NDA021368/003` or `BLA761201/001`. Paste them or load a single-column
+  CSV/TXT file with an optional `product_id` header. Reopen a downloaded review JSON
+  to inspect changes. Files are limited to 1 MB. This tab does not upload or
+  persist the list. Keep patient data out of the tool. A missing record only
+  describes index coverage.
 - Results show up to 50 matches, paginated 20 at a time. Text filtering, sorting,
   compound details and CSV/JSON export are available. Empty filters can be cleared.
 - Analytics summarize the filtered result set, independently of pagination.
@@ -27,10 +39,9 @@ npm run dev
   Select a point or a keyboard-accessible cluster button to highlight a cluster;
   selecting the same cluster button again clears the selection.
 - NADAC cost plots compare products inside FDA equivalence groups, with the
-  same logarithmic scale and pricing units shown on each row. Costs are pharmacy
-  acquisition costs, not patient prices. Similarity is not substitutability.
-- Method explanations and the research overview are available on demand.
-  The static product has no AI search backend.
+  same logarithmic scale and pricing units shown on each row. NADAC describes
+  pharmacy acquisition costs. Patient payments and reimbursement are outside
+  the comparison. The static product has no AI search backend.
 
 ## Data
 
@@ -41,7 +52,10 @@ are enriched after that load so charts do not mistake unloaded values for missin
 measurements. FDA/CMS loading and failure states are distinct from zero matches.
 
 The app uses hash routes and relative assets to support GitHub Pages project URLs.
-Data production and Python API documentation live in the parent README.
+The [data release guide](../README.md#regulatory-data-release) covers the Python
+build and validation steps. The Vite build checks the name index against the
+corpus and embeds the regulatory snapshot ID. A mismatched data source is
+rejected without hiding results from the other sources.
 
 ## Validation and deployment
 
@@ -50,7 +64,14 @@ npm test -- --runInBand
 npm run lint
 npm run type-check
 npm run build
+npm run test:e2e
 ```
+
+The last command uses an installed Chrome via Playwright Core and serves the
+production build on loopback. Set `CHROME_CHANNEL` for a different installed
+Chromium channel. Use `SITE_URL=https://cccccjin.github.io/Affordable-Drug-Alternatives/ npm run test:e2e`
+to check the same release after deployment. The browser tests are a separate
+check from the GitHub Actions gates and use no patient records.
 
 The repository's `.github/workflows/deploy.yml` runs frontend tests, lint, type
 checks, production build and Python pipeline tests before deploying `dist/`.

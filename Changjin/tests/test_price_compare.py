@@ -73,6 +73,23 @@ def test_disclaimer_states_acquisition_cost():
     assert "copay" in text
 
 
+def test_demo_labels_the_amount_direction_and_unit(monkeypatch, capsys):
+    import price_compare
+    from types import SimpleNamespace
+
+    result = price_compare.PriceComparison(
+        "1", "BRAND", originator=SimpleNamespace(acquisition_cost=10, pricing_unit="EA"),
+        cheapest_generic=SimpleNamespace(acquisition_cost=11, pricing_unit="EA"),
+        savings_pct=-10.0, rule_id="A1", shared_codes=["AB1"])
+    monkeypatch.setattr(price_compare, "DEMO_CASES", [("1", "BRAND")])
+    monkeypatch.setattr(price_compare, "PriceComparator",
+                        lambda: SimpleNamespace(compare=lambda cui: result))
+    price_compare.main(["demo"])
+    text = capsys.readouterr().out
+    assert "10.0% higher" in text and "EA" in text and "A1" in text
+    assert "SAVING" not in text
+
+
 # ------------------------------------------------------------- comparisons
 @pytest.fixture(scope="module")
 def pc():
@@ -206,3 +223,95 @@ def test_the_schema_upgrades_a_database_built_before_the_rename(tmp_path):
     assert "nadac_acquisition_cost" in names
     assert "nadac_price" not in names, "stale table keeps serving its old prices"
     conn.close()
+
+
+def test_only_the_latest_cms_snapshot_contributes_costs(tmp_path):
+    """An old NDC can disappear, and a later snapshot can correct a prior amount."""
+    from subst_data.nadac import load
+
+    source = tmp_path / "survey.csv"
+    source.write_text(
+        "NDC,NADAC Per Unit,Effective Date,As of Date,Pricing Unit\n"
+        "12345000101,4,10/01/2026,11/04/2026,EA\n"
+        "12345000101,3,10/01/2026,11/11/2026,EA\n"
+        "12345000201,1,11/01/2026,11/04/2026,EA\n"
+        "12345000301,nan,11/01/2026,11/11/2026,EA\n"
+        "12345000401,2,11/12/2026,11/11/2026,EA\n"
+    )
+    with sqlite3.connect(":memory:") as conn:
+        stats = load(conn, source)
+        assert conn.execute("SELECT ndc11, acquisition_cost FROM nadac_acquisition_cost").fetchall() == [
+            ("12345000101", 3.0)]
+        assert any(metric == "as_of" and note == "2026-11-11"
+                   for _, metric, _, _, note in stats)
+
+
+def test_a_multicode_anchor_does_not_authorise_a_cross_subgroup_difference(tmp_path):
+    """The cheapest generic belongs to the other brand's subgroup."""
+    from price_compare import PriceComparator
+    from subst_data import build_db, nadac
+    from subst_data.grade import Adjudicator
+    from subst_data.rxnav import Concept
+
+    db = tmp_path / "mixed.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA + nadac.SCHEMA)
+        conn.execute("INSERT INTO build_stat VALUES ('nadac','as_of',0,NULL,'2026-12-09')")
+        for i, (trade, code, category, amount) in enumerate([
+            ("ANCHOR", "AB1,AB2", "G", None),
+            ("BRAND", "AB1,BX", "B", 10),
+            ("CHEAP", "AB2,BX", "G", 1),
+            ("VALID", "AB1", "G", 11),
+        ], 1):
+            app = f"NDA{i:06d}"
+            ndc = f"{i:09d}"
+            conn.execute("INSERT INTO ob_product (appl_no,product_no,trade_name,te_code,"
+                         "ingredient_key,ingredient,dosage_form,route,strength_key,strength,"
+                         "mkt_type,appl_type,rld,applicant) VALUES (?, '001', ?, ?, 'X', 'X', "
+                         "'TABLET','ORAL','40MG','40MG','RX','N','Yes','A')", (app, trade, code))
+            conn.execute("INSERT INTO ndc_product (ndc9,product_ndc,appl_no,brand_name,route,"
+                         "dosage_form,active_ingredients) VALUES (?,?,?,?, 'ORAL','TABLET', ?)",
+                         (ndc, ndc, app, trade, '[{"name":"X","strength":"40 mg/1"}]'))
+            conn.execute("INSERT INTO ndc_rxcui VALUES (?,?)", (ndc, str(i)))
+            if amount:
+                conn.execute("INSERT INTO ndc_package VALUES (?,?,'2000-01-01','9999-12-31')",
+                             (ndc + "01", ndc))
+                conn.execute("INSERT INTO nadac_acquisition_cost (ndc9,ndc11,classification,"
+                             "acquisition_cost,pricing_unit,effective_date) VALUES (?,?,?,?,'EA','2026-12-09')",
+                             (ndc, ndc + '01', category, amount))
+
+    class Rx:
+        def concept(self, cui):
+            return Concept(cui, tty="SBD" if cui == "2" else "SCD", strengths=("40 MG",))
+
+    pc = PriceComparator(Adjudicator(db, backend=Rx()))
+    result = pc.compare("1")
+    assert result.cheapest_generic.trade_name == "VALID"
+    assert result.savings_pct == pytest.approx(-10)
+    assert "higher" in result.explain().lower()
+    assert "A1" in result.explain() and "AB1" in result.explain()
+    assert result.to_dict()["shared_codes"] == ["AB1"]
+    assert "00000000401" in result.explain()
+    from subst_data.sanity_check import Row, render
+    report = render([Row("1", "BRAND", "X", result)])
+    assert "10.0% higher" in report and "A1 · AB1" in report
+    assert "00000000401" in report
+    assert "Saving" not in report and "highest-priced" not in report
+    # With no verified amount for the query, evaluation may check the first
+    # regulatory candidate but must not claim that costs chose the winner.
+    from evaluate import Evaluator
+    ev = Evaluator.__new__(Evaluator)
+    ev.adj = pc.adj
+    _, group = pc.adj.a_grade_group("1")
+    ev.by_appl = {m["appl_no"]: [m] for m in group}
+    ev.pairs = [dict(stratum="positive", appl_a="NDA000001", product_a="001",
+                     ingredient_a="X", strength_a="40MG", rxcui_a="1")]
+    outcome = ev.end_to_end(progress=False)
+    assert outcome["examples"][0]["top1"] == "BRAND"
+    assert outcome["ranked_by_acquisition_cost"] == 0
+    assert result.cheapest_generic.ndc_examples == ["00000000401"]
+    # A branded query with a missing quote cannot silently adopt a peer's cost.
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE nadac_acquisition_cost SET classification='B' WHERE ndc9='000000004'")
+        conn.execute("DELETE FROM nadac_acquisition_cost WHERE ndc9='000000002'")
+    assert pc.compare("2").originator is None

@@ -10,29 +10,29 @@ Two things make a naive price comparison wrong, and both are handled here:
 1. **NADAC is a per-unit price** (per tablet, per mL, per gram), and the unit
    differs by product. Comparing "price" across products without fixing the
    unit compares a tablet to a millilitre.
-2. **The yearly file is a weekly archive**, so one NDC appears many times with
-   different effective dates. Only the most recent row is a current price.
+2. **The yearly file is a weekly archive**. Use only rows in its most recent
+   survey, including corrections and excluding packages no longer listed.
 """
 from __future__ import annotations
 
 import csv
+import json
+import math
 import re
 import sqlite3
 import urllib.request
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 CACHE = Path(__file__).resolve().parent / "cache"
 NADAC_DIR = CACHE / "nadac"
 DATASET_INDEX = "https://data.medicaid.gov/api/1/metastore/schemas/dataset/items"
 
-NADAC_DISCLAIMER = (
-    "NADAC is the average price pharmacies PAY to acquire a drug (a CMS survey "
-    "of invoice costs). It is NOT the patient's out-of-pocket cost, NOT an "
-    "insurance copay, and NOT a reimbursement rate. Actual patient cost depends "
-    "on insurance design, deductibles, rebates and dispensing fees, none of "
-    "which appear in this data."
-)
+# One copy is shared by the CLI, export metadata and the offline React fallback.
+NADAC_DISCLAIMER = json.loads(
+    (Path(__file__).resolve().parents[1] / "frontend/src/data/nadac.json").read_text(
+        encoding="utf-8"))["disclaimer"]
 
 SCHEMA = """
 -- The table was once `nadac_price`. Index names are database-global in
@@ -63,6 +63,14 @@ CREATE INDEX nadac_class ON nadac_acquisition_cost(classification);
 #: under an ANDA, B-BIO = biologic.
 BRAND_CLASSES = ("B", "B-ANDA", "B-BIO")
 
+# Alias n is the NADAC record. A product prefix alone cannot verify a pack.
+# Use the weekly survey date, not the date an amount was first effective.
+PACKAGE_JOIN = """
+    JOIN ndc_package pack ON pack.ndc11=n.ndc11 AND pack.ndc9=n.ndc9
+    AND (SELECT note FROM build_stat WHERE section='nadac' AND metric='as_of')
+        BETWEEN pack.starts AND pack.ends
+"""
+
 _STRENGTH_RE = re.compile(
     r"^\s*(?P<amount>\.?\d+(?:\.\d+)?)\s*(?P<unit>[a-zA-Z%]+)\s*"
     r"(?:/\s*(?P<den_amount>\d+(?:\.\d+)?)?\s*(?P<den_unit>[a-zA-Z%]+)?)?\s*$"
@@ -81,7 +89,6 @@ _DENOM_FOR_PRICING_UNIT = {
 
 def latest_nadac_url() -> str:
     """Resolve the newest weekly NADAC file from the data.medicaid.gov index."""
-    import json
     req = urllib.request.Request(
         DATASET_INDEX, headers={"User-Agent": "substitutability/1.0 (research)"})
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -103,11 +110,11 @@ def latest_nadac_url() -> str:
     return best
 
 
-def fetch(force: bool = False) -> Path:
+def fetch(force: bool = False, directory: Path = NADAC_DIR) -> Path:
     """Download the newest weekly NADAC file."""
-    NADAC_DIR.mkdir(parents=True, exist_ok=True)
-    target = NADAC_DIR / "nadac_current.csv"
-    legacy = NADAC_DIR / "nadac_2026.csv"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / "nadac_current.csv"
+    legacy = directory / "nadac_2026.csv"
     if not force and target.exists():
         print(f"  NADAC: cached ({target.name})")
         return target
@@ -186,18 +193,34 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     conn.executescript(SCHEMA)
 
     latest: dict[str, tuple] = {}
+    as_of = None
+
+    @lru_cache(maxsize=2048)
+    def parse_date(raw: str) -> datetime:
+        return datetime.strptime(raw.strip(), "%m/%d/%Y")
+
     rows_read = 0
     bad_price = bad_ndc = 0
     with path.open(newline="", encoding="utf-8-sig") as fh:
         for r in csv.DictReader(fh):
             rows_read += 1
+            if "As of Date" in r:
+                survey = parse_date(r["As of Date"])
+                if as_of is None or survey > as_of:
+                    latest.clear()
+                    as_of = survey
+                if survey < as_of:
+                    continue
             ndc11 = (r.get("NDC") or "").strip()
             if not ndc11.isdigit() or len(ndc11) != 11:
                 bad_ndc += 1
                 continue
             try:
                 price = float(r["NADAC Per Unit"])
-                eff = datetime.strptime(r["Effective Date"].strip(), "%m/%d/%Y")
+                eff = parse_date(r["Effective Date"])
+                if not math.isfinite(price) or price <= 0 or (as_of and eff > as_of):
+                    bad_price += 1
+                    continue
             except (ValueError, KeyError, AttributeError):
                 bad_price += 1
                 continue
@@ -206,7 +229,9 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 continue
             try:
                 gen_price = float(r.get("Corresponding Generic Drug NADAC Per Unit") or "")
-            except ValueError:
+            except (TypeError, ValueError):
+                gen_price = None
+            if gen_price is not None and (not math.isfinite(gen_price) or gen_price <= 0):
                 gen_price = None
             latest[ndc11] = (
                 eff, ndc11, normalize_ndc9(ndc11), (r.get("NDC Description") or "").strip(),
@@ -224,6 +249,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     dates = [v[0] for v in latest.values()]
     stats = [
         ("nadac", "rows_read", float(rows_read), None, path.name),
+        ("nadac", "as_of", 0.0, None, as_of.date().isoformat() if as_of else ""),
         ("nadac", "distinct_ndc11", float(len(latest)), float(rows_read),
          "newest effective date kept per NDC"),
         ("nadac", "rows_rejected_bad_ndc", float(bad_ndc), float(rows_read), ""),
@@ -281,12 +307,12 @@ def join_stats(conn: sqlite3.Connection) -> list[tuple]:
     return out
 
 
-def build(db_path: Path | None = None) -> list[tuple]:
+def build(db_path: Path | None = None, path: Path | None = None) -> list[tuple]:
     """Load NADAC into the existing substitutability database."""
     db_path = db_path or (CACHE / "substitutability.sqlite")
     conn = sqlite3.connect(str(db_path))
     print("  loading NADAC (1M+ rows, ~20s) ...", flush=True)
-    stats = load(conn)
+    stats = load(conn, path)
     print("  measuring the NDC join ...", flush=True)
     stats += join_stats(conn)
     conn.execute("DELETE FROM build_stat WHERE section IN ('nadac', 'nadac_join')")

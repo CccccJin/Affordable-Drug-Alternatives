@@ -208,3 +208,13 @@ describe('stacking tied prices', () => {
     expect(offsets).toEqual([0, 0]);
   });
 });
+
+it('never plots disjoint TE subgroups as a single equivalent price spread', () => {
+  const a = { ...member(1), teCode: 'AB1' };
+  const b = { ...member(3), teCode: 'AB2' };
+  const c = { ...member(4), teCode: 'AB1,AB2' };
+  expect(toSpreadRow(group([a, b]))).toBeNull();
+  expect(toSpreadRow({ ...group([a, c]), sharedCode: 'AB1' })?.key).not.toBe(
+    toSpreadRow({ ...group([b, c]), sharedCode: 'AB2' })?.key,
+  );
+});

@@ -37,15 +37,15 @@ export interface RDKitSVGOptions {
 }
 
 export interface MoleculeProperties {
-  molecularWeight: number;
-  logP: number;
-  hBondDonors: number;
-  hBondAcceptors: number;
-  rotatableBonds: number;
-  ringCount: number;
-  aromaticRingCount: number;
-  polarSurfaceArea: number;
-  heavyAtoms: number;
+  molecularWeight: number | null;
+  logP: number | null;
+  hBondDonors: number | null;
+  hBondAcceptors: number | null;
+  rotatableBonds: number | null;
+  ringCount: number | null;
+  aromaticRingCount: number | null;
+  polarSurfaceArea: number | null;
+  heavyAtoms: number | null;
 }
 
 /** Raw descriptor payload returned by JSMol.get_descriptors(). */
@@ -282,35 +282,18 @@ class RDKitServiceImpl {
   }
 
   getProperties(molecule: RDKitMolecule): MoleculeProperties {
-    const empty: MoleculeProperties = {
-      molecularWeight: 0,
-      logP: 0,
-      hBondDonors: 0,
-      hBondAcceptors: 0,
-      rotatableBonds: 0,
-      ringCount: 0,
-      aromaticRingCount: 0,
-      polarSurfaceArea: 0,
-      heavyAtoms: 0,
+    const d = JSON.parse(molecule.get_descriptors()) as RDKitDescriptors;
+    return {
+      molecularWeight: d.amw ?? null,
+      logP: d.CrippenClogP ?? null,
+      hBondDonors: d.lipinskiHBD ?? d.NumHBD ?? null,
+      hBondAcceptors: d.lipinskiHBA ?? d.NumHBA ?? null,
+      rotatableBonds: d.NumRotatableBonds ?? null,
+      ringCount: d.NumRings ?? null,
+      aromaticRingCount: d.NumAromaticRings ?? null,
+      polarSurfaceArea: d.tpsa ?? null,
+      heavyAtoms: d.NumHeavyAtoms ?? null,
     };
-
-    try {
-      const descriptors = JSON.parse(molecule.get_descriptors()) as RDKitDescriptors;
-      return {
-        molecularWeight: descriptors.amw ?? descriptors.exactmw ?? 0,
-        logP: descriptors.CrippenClogP ?? 0,
-        hBondDonors: descriptors.lipinskiHBD ?? descriptors.NumHBD ?? 0,
-        hBondAcceptors: descriptors.lipinskiHBA ?? descriptors.NumHBA ?? 0,
-        rotatableBonds: descriptors.NumRotatableBonds ?? 0,
-        ringCount: descriptors.NumRings ?? 0,
-        aromaticRingCount: descriptors.NumAromaticRings ?? 0,
-        polarSurfaceArea: descriptors.tpsa ?? 0,
-        heavyAtoms: descriptors.NumHeavyAtoms ?? 0,
-      };
-    } catch (error) {
-      console.error('Error reading molecule descriptors:', error);
-      return empty;
-    }
   }
 
   cleanup(): void {
