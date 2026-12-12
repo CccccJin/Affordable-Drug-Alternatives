@@ -201,6 +201,9 @@ const buildComponents = (mode: 'light' | 'dark'): ThemeOptions['components'] => 
     MuiTextField: {
       styleOverrides: {
         root: {
+          // WebKit otherwise includes the widest option in the page's scroll
+          // width even though the collapsed native select fits its container.
+          '& select': { overflow: 'hidden', textOverflow: 'ellipsis' },
           '& .MuiOutlinedInput-root': {
             borderRadius: 12,
             transition: 'box-shadow 0.2s ease',

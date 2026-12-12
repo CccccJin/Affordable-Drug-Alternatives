@@ -50,7 +50,15 @@ npm run build
 npm run test:e2e
 ```
 
-The browser suite runs against the production files on loopback in an installed Chrome via Playwright Core. Set `CHROME_CHANNEL` to use another installed Chromium channel. To check a matching public release, run the following in the same checkout.
+The browser suite runs against the production files on loopback in an installed Chrome via Playwright Core. Set `CHROME_CHANNEL` to use another installed Chromium channel. The same suite also supports Playwright WebKit and Firefox. Install the matching engines once if needed.
+
+```sh
+npx playwright-core install webkit firefox
+E2E_ENGINE=webkit npm run test:e2e
+E2E_ENGINE=firefox npm run test:e2e
+```
+
+To check a matching public release, run the following in the same checkout.
 
 ```sh
 SITE_URL=https://cccccjin.github.io/Affordable-Drug-Alternatives/ npm run test:e2e

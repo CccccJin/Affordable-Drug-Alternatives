@@ -1,9 +1,10 @@
-// Run after npm run build. Uses an installed Chrome and the production files.
+// Run after npm run build. Defaults to installed Chrome. Set E2E_ENGINE
+// to webkit or firefox to use the corresponding Playwright browser build.
 // Set SITE_URL to repeat the same read-only checks against GitHub Pages.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test, before, after, beforeEach, afterEach } from 'node:test';
-import { chromium } from 'playwright-core';
+import { chromium, firefox, webkit } from 'playwright-core';
 import { preview } from 'vite';
 
 const dataset = async file => JSON.parse(await readFile(new URL('../public/data/' + file, import.meta.url)));
@@ -37,7 +38,13 @@ before(async () => {
     });
     base = server.resolvedUrls.local[0];
   }
-  browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome', headless: true });
+  const engine = process.env.E2E_ENGINE || 'chromium';
+  if (engine === 'chromium') {
+    browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome', headless: true });
+  } else {
+    assert.ok(['webkit', 'firefox'].includes(engine), 'E2E_ENGINE must be chromium, webkit or firefox');
+    browser = await ({ webkit, firefox })[engine].launch({ headless: true });
+  }
 });
 after(async () => {
   await browser?.close();

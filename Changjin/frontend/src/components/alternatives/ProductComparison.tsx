@@ -239,7 +239,7 @@ const ProductSelect = ({
       inputLabel: { shrink: true },
       formHelperText: { sx: { mx: 0.5, lineHeight: 1.4, overflowWrap: 'anywhere' } },
     }}
-    sx={{ minWidth: 0, '& select': { textOverflow: 'ellipsis' } }}
+    sx={{ minWidth: 0 }}
   >
     <option value="">Choose a product</option>
     {productOptions(options, query, first)}
