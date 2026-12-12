@@ -2736,3 +2736,16 @@ test('an open theme hint is accessible inside the header and can be dismissed wi
   await page.keyboard.press('Escape');
   await hint.waitFor({ state: 'hidden' });
 });
+
+test('the structure form gives its actual corpus size without a data request before submission', async () => {
+  const resources = [];
+  await page.route('**/data/**', route => {
+    resources.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 503, body: 'unavailable' });
+  });
+  await go('/search');
+  await byRole('textbox', 'Compound name').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.ok((await body()).includes(records.toLocaleString('en-US') + ' named'));
+  assert.deepEqual(resources, []);
+});

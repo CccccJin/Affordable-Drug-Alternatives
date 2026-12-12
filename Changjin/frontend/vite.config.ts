@@ -21,16 +21,18 @@ const dataBytes = (file: string) => {
   return bytes
 }
 const digest = createHash('sha256')
+let corpusSize = 0
 for (const file of ['compounds.json', 'fingerprints.bin', 'descriptors.json', 'metadata.json', 'synonyms.json']) {
   const bytes = dataBytes(file)
   digest.update(bytes)
+  if (file === 'compounds.json') corpusSize = JSON.parse(bytes.toString('utf8')).length
   // Release metadata binds each row-aligned file to the exact ordered input.
   // Checking lengths alone would miss two swapped rows in a partial rebuild.
   if (file === 'metadata.json') {
     const info = JSON.parse(bytes.toString('utf8'))
     for (const [field, target] of [['descriptors', 'descriptors.json'], ['fingerprints', 'fingerprints.bin']]) {
       const member = info[field]
-      if (!info.records || member?.records !== info.records || member.file !== target ||
+      if (!info.records || info.records !== corpusSize || member?.records !== info.records || member.file !== target ||
           member.compounds_sha256 !== fileHashes['compounds.json'] || member.sha256 !== fileHashes[target]) {
         throw new Error('Regenerate ' + target + ' using the current ordered compounds.json before building.')
       }
@@ -59,6 +61,7 @@ export default defineConfig({
   define: {
     __RDKIT_SCRIPT_INTEGRITY__: JSON.stringify('sha256-' + rdkitHash('js').digest('base64')),
     __COMPOUNDS_SHA__: JSON.stringify(fileHashes['compounds.json']),
+    __CORPUS_SIZE__: JSON.stringify(corpusSize),
     __CORPUS_VERSION__: JSON.stringify(digest.digest('hex').slice(0, 16)),
     __DATA_SNAPSHOT__: JSON.stringify(snapshots[0]),
     __FDA_NAMES__: JSON.stringify({ orange, purple }),

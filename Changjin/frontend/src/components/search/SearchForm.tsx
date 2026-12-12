@@ -23,14 +23,15 @@ import { searchParamsFor } from '../../hooks/useSearch';
 import { HistoryPreference } from '../history/HistoryPreference';
 import { AdvancedPropertyFilters } from '../filters/AdvancedPropertyFilters';
 import { serifStack } from '../../styles/theme';
-import { useCorpusSize } from '../../hooks/useCorpusSize';
+
+declare const __CORPUS_SIZE__: number;
+const corpusSize = typeof __CORPUS_SIZE__ === 'number' ? __CORPUS_SIZE__.toLocaleString('en-US') : 'the';
 
 export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const theme = useTheme();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { query, searchType, filters } = useSelector((state: RootState) => state.search);
-  const corpusSize = useCorpusSize();
 
   const invalidStructure = searchType === 'smiles' ? smilesProblem(query) : null;
   const problem = filterProblem(filters);
@@ -135,7 +136,7 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
               mx: 'auto',
             }}
           >
-            Compare structures across {corpusSize ? corpusSize.toLocaleString() : 'the'} named
+            Compare structures across {corpusSize} named
             ChEMBL compounds.
           </Typography>
         </Box>
