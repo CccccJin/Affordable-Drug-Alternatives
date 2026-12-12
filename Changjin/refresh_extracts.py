@@ -85,12 +85,19 @@ def _source(path, version, fetched=None):
     return {"date": version, "retrieved": retrieved.date().isoformat(), "sha256": digest}
 
 
-def _versions(root, db, atc, backend):
+def _orange_book_date(directory):
+    """Verify all evidence files against the same FDA archive before using them."""
+    with zipfile.ZipFile(directory / "EOBZIP.zip") as archive:
+        for name in ("products.txt", "patent.txt", "exclusivity.txt"):
+            path = directory / name
+            if (archive.namelist().count(name) != 1 or not path.is_file()
+                    or archive.read(name) != path.read_bytes()):
+                raise ValueError(f"Orange Book archive does not match {name}")
+        return date(*archive.getinfo("products.txt").date_time[:3])
+
+
+def _versions(root, db, atc, backend, ob_date):
     ob, pb = root / "orangebook", root / "purplebook/purplebook.csv"
-    with zipfile.ZipFile(ob / "EOBZIP.zip") as zf:
-        if zf.read("products.txt") != (ob / "products.txt").read_bytes():
-            raise ValueError("Orange Book archive does not match products.txt")
-        ob_date = date(*zf.getinfo("products.txt").date_time[:3])
     with pb.open(encoding="utf-8-sig") as fh:
         month = fh.readline().split(",")[0].split(" - ")[-1].strip()
     # The Purple Book header specifies a month. Use its first day conservatively.
@@ -120,13 +127,14 @@ def _download(root):
 
 
 def _prepare(root, stage, offline):
+    ob_date = _orange_book_date(root / "orangebook")
     db = stage / "substitutability.sqlite"
     # Keep the user's optional Part D data. The FDA and NADAC tables are rebuilt.
     if build_db.DB_PATH.exists():
         with closing(sqlite3.connect(f"file:{build_db.DB_PATH}?mode=ro", uri=True)) as old, \
                 closing(sqlite3.connect(db)) as new:
             old.backup(new)
-    build_db.Builder(db, source_dir=root).run()
+    build_db.Builder(db, source_dir=root, full_release=True).run()
     nadac.build(db, root / "nadac/nadac_current.csv")
     struct = structures.build(force=True, db_path=db, out=stage / "structures.pkl")
     inputs = {k: struct["ingredients"][k] for k in sorted(struct["fps"])}
@@ -139,7 +147,7 @@ def _prepare(root, stage, offline):
         records = ingredient_atc.resolve(inputs, backend=backend)
         atc.write_bytes(pickle.dumps(records))
         payload = export_atc_classes.build(atc, db, backend=backend)
-        versions = _versions(root, db, atc, backend)
+        versions = _versions(root, db, atc, backend, ob_date)
     finally:
         backend.cache.conn.close()
 

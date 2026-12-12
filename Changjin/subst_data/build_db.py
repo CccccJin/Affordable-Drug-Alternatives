@@ -45,6 +45,17 @@ OB_DIR = CACHE / "orangebook"
 NDC_JSON = CACHE / "openfda" / "drug-ndc-0001-of-0001.json"
 PB_CSV = CACHE / "purplebook" / "purplebook.csv"
 
+OB_FIELDS = {
+    "Ingredient", "DF;Route", "Trade_Name", "Applicant", "Strength", "TE_Code",
+    "Approval_Date", "RLD", "RS", "Type", "Applicant_Full_Name",
+}
+
+PB_FIELDS = {
+    "Applicant", "Proper Name", "Proprietary Name", "License Type", "Marketing Status",
+    "Ref. Product Proper Name", "Ref. Product Proprietary Name", "Strength", "Dosage Form",
+    "Route of Administration", "Product Presentation",
+}
+
 SCHEMA = """
 DROP TABLE IF EXISTS ob_product;
 CREATE TABLE ob_product (
@@ -156,8 +167,30 @@ def _packages(product, ndc9):
             yield ndc11, ndc9, starts.isoformat(), ends.isoformat()
 
 
+def _orange_book_rows(path, fields, full_release):
+    required = {"Appl_Type", "Appl_No", "Product_No", *fields}
+    with path.open(encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh, delimiter="~")
+        columns = reader.fieldnames or []
+        if len(columns) != len(set(columns)) or not required <= set(columns):
+            raise ValueError(f"Orange Book missing or repeated columns in {path.name}")
+        for row in reader:
+            where = f"{path.name} row {reader.line_num}"
+            if None in row or None in row.values():
+                raise ValueError(f"Orange Book invalid number of fields in {where}")
+            appl = orange_book_appl_no(row["Appl_Type"], row["Appl_No"])
+            product_no = row["Product_No"].strip()
+            if full_release and (
+                not appl or not re.fullmatch("[0-9]{6}", row["Appl_No"].strip())
+                or not re.fullmatch("[0-9]{3}", product_no)
+            ):
+                raise ValueError(f"Orange Book invalid product ID in {where}")
+            yield appl, product_no, row
+
+
 class Builder:
-    def __init__(self, db_path: Path = DB_PATH, source_dir: Path = CACHE):
+    def __init__(self, db_path: Path = DB_PATH, source_dir: Path = CACHE, *, full_release=False):
+        self.full_release = full_release
         self.db_path = db_path
         self.ob_dir = source_dir / "orangebook"
         self.ndc_json = source_dir / "openfda" / NDC_JSON.name
@@ -172,62 +205,83 @@ class Builder:
     def load_orange_book(self, conn):
         path = self.ob_dir / "products.txt"
         rows, bad_appl = [], 0
-        with path.open(encoding="utf-8-sig", errors="replace") as fh:
-            for r in csv.DictReader(fh, delimiter="~"):
-                appl = orange_book_appl_no(r["Appl_Type"], r["Appl_No"])
-                if not appl:
-                    bad_appl += 1
-                    continue
-                df, route = split_df_route(r["DF;Route"])
-                rows.append((
-                    appl, r["Product_No"].strip(), r["Ingredient"].strip(),
-                    norm_key(r["Ingredient"]), r["DF;Route"].strip(), df, route,
-                    r["Trade_Name"].strip(), r["Applicant"].strip(),
-                    r["Applicant_Full_Name"].strip(), r["Strength"].strip(),
-                    norm_key(r["Strength"]), r["Appl_Type"].strip(),
-                    r["TE_Code"].strip(), r["Approval_Date"].strip(),
-                    r["RLD"].strip(), r["RS"].strip(), r["Type"].strip(),
-                ))
+        seen = set()
+        for appl, product_no, r in _orange_book_rows(path, OB_FIELDS, self.full_release):
+            if not appl:
+                bad_appl += 1
+                continue
+            if (appl, product_no) in seen:
+                raise ValueError(f"Orange Book duplicate product {appl}/{product_no}")
+            seen.add((appl, product_no))
+            df, route = split_df_route(r["DF;Route"])
+            if self.full_release and (
+                not all(r[k].strip() for k in ("Ingredient", "Trade_Name", "Applicant", "Strength"))
+                or not df or not route or r["Type"].strip() not in {"RX", "DISCN", "OTC"}
+            ):
+                raise ValueError(f"Orange Book invalid product {appl}/{product_no}")
+            rows.append((
+                appl, product_no, r["Ingredient"].strip(),
+                norm_key(r["Ingredient"]), r["DF;Route"].strip(), df, route,
+                r["Trade_Name"].strip(), r["Applicant"].strip(),
+                r["Applicant_Full_Name"].strip(), r["Strength"].strip(),
+                norm_key(r["Strength"]), r["Appl_Type"].strip(),
+                r["TE_Code"].strip(), r["Approval_Date"].strip(),
+                r["RLD"].strip(), r["RS"].strip(), r["Type"].strip(),
+            ))
         conn.executemany(
-            "INSERT OR REPLACE INTO ob_product VALUES (" + ",".join("?" * 18) + ")", rows
+            "INSERT INTO ob_product VALUES (" + ",".join("?" * 18) + ")", rows
         )
         self.stat("orange_book", "products_loaded", len(rows), note=str(path.name))
         self.stat("orange_book", "products_rejected_bad_appl_no", bad_appl, len(rows) + bad_appl)
 
-        for fname, table, ncols in (
-            ("patent.txt", "ob_patent", 9),      # total columns in the target table
-            ("exclusivity.txt", "ob_exclusivity", 4),
+        for fname, table, fields in (
+            ("patent.txt", "ob_patent", (
+                "Patent_No", "Patent_Expire_Date_Text", "Drug_Substance_Flag",
+                "Drug_Product_Flag", "Patent_Use_Code", "Delist_Flag", "Submission_Date",
+            )),
+            ("exclusivity.txt", "ob_exclusivity", ("Exclusivity_Code", "Exclusivity_Date")),
         ):
-            p = self.ob_dir / fname
-            if not p.exists():
+            path = self.ob_dir / fname
+            if not path.exists():
                 continue
-            recs = []
-            with p.open(encoding="utf-8-sig", errors="replace") as fh:
-                for r in csv.DictReader(fh, delimiter="~"):
-                    appl = orange_book_appl_no(r["Appl_Type"], r["Appl_No"])
-                    if not appl:
-                        continue
-                    vals = [appl, r["Product_No"].strip()] + [
-                        (v or "").strip() for k, v in r.items()
-                        if k not in ("Appl_Type", "Appl_No", "Product_No")
-                    ]
-                    recs.append(tuple(vals[:ncols]))
-            conn.executemany(
-                f"INSERT INTO {table} VALUES ({','.join('?' * ncols)})", recs
-            )
+            recs = [
+                (appl, product_no, *(r[k].strip() for k in fields))
+                for appl, product_no, r in _orange_book_rows(path, fields, self.full_release)
+                if appl
+            ]
+            placeholders = ",".join("?" for _ in range(2 + len(fields)))
+            conn.executemany(f"INSERT INTO {table} VALUES ({placeholders})", recs)
             self.stat("orange_book", f"{table}_rows", len(recs), note=fname)
 
     # -- openFDA NDC directory --------------------------------------------
     def load_ndc(self, conn):
         with self.ndc_json.open(encoding="utf-8") as fh:
             payload = json.load(fh)
-        results = payload["results"]
-        export_date = (payload.get("meta") or {}).get("last_updated", "")
+        results, meta = payload.get("results"), payload.get("meta") or {}
+        # Only the complete directory is suitable for a published release.
+        # Standalone mapping work can also use a subset without release metadata.
+        if not isinstance(results, list) or not isinstance(meta, dict):
+            raise ValueError("Invalid openFDA directory")
+        if self.full_release:
+            counts = meta.get("results")
+            if (not results or not isinstance(counts, dict)
+                    or not all(type(counts.get(k)) is int for k in ("total", "limit", "skip"))
+                    or counts["skip"] != 0 or counts["total"] != len(results)
+                    or counts["limit"] < len(results)):
+                raise ValueError("Incomplete openFDA NDC directory or missing result counts")
+        export_date = meta.get("last_updated", "")
 
         prod_rows, rx_rows = {}, set()
         package_rows, conflicts = {}, set()
         no_ndc9 = no_appl = no_rxcui = 0
-        for r in results:
+        for line, r in enumerate(results, 1):
+            if self.full_release and (
+                not isinstance(r, dict) or not isinstance(r.get("packaging"), list)
+                or not isinstance(r.get("openfda"), dict)
+                or not isinstance(r.get("product_ndc"), str)
+                or not re.fullmatch("[0-9]{4}-[0-9]{4}|[0-9]{5}-[0-9]{3,4}", r["product_ndc"])
+            ):
+                raise ValueError(f"Invalid openFDA product, package list or mapping on record {line}")
             ndc9 = normalize_ndc9(r.get("product_ndc"))
             if not ndc9:
                 no_ndc9 += 1
@@ -236,7 +290,12 @@ class Builder:
             appl = normalize_appl_no(raw_appl)
             if not appl:
                 no_appl += 1
-            rxcuis = (r.get("openfda") or {}).get("rxcui") or []
+            rxcuis = (r.get("openfda") or {}).get("rxcui", [])
+            # Iterating a scalar "123" would create three unrelated RxCUI links.
+            if not isinstance(rxcuis, list) or any(
+                not isinstance(cui, str) or not re.fullmatch("[0-9]+", cui) for cui in rxcuis
+            ):
+                raise ValueError(f"Invalid openFDA RxCUI list on record {line}")
             if not rxcuis:
                 no_rxcui += 1
             product = (
@@ -256,7 +315,7 @@ class Builder:
                 key = package[0]
                 package_rows[key] = package if key not in package_rows else None
             for cui in rxcuis:
-                rx_rows.add((ndc9, str(cui)))
+                rx_rows.add((ndc9, cui))
 
         for ndc9 in conflicts:
             del prod_rows[ndc9]
@@ -289,35 +348,49 @@ class Builder:
         if not self.pb_csv.exists():
             self.stat("purple_book", "products_loaded", 0, note="file absent")
             return
-        with self.pb_csv.open(encoding="utf-8-sig", errors="replace") as fh:
+        with self.pb_csv.open(encoding="utf-8-sig") as fh:
             raw = list(csv.reader(fh))
         # The monthly download prepends a short "changes" section with its own
         # header; the full cumulative extract follows the LAST header row.
         header_idx = [i for i, r in enumerate(raw) if len(r) > 1 and r[1] == "Applicant"]
         if not header_idx:
-            self.stat("purple_book", "products_loaded", 0, note="no header row found")
-            return
+            raise ValueError("Purple Book product header missing")
+        if len(header_idx) == 1 and "changes report" in raw[0][0].lower():
+            raise ValueError("Purple Book changes report lacks the cumulative extract")
         start = header_idx[-1]
         header = raw[start]
-        rows = []
-        for r in raw[start + 1:]:
-            if len(r) < len(header) or not (r[2] or "").strip():
+        required = {"BLA Number", "Product Number"}
+        if self.full_release:
+            required.update(PB_FIELDS)
+        if len(set(header)) != len(header) or not required <= set(header):
+            raise ValueError("Purple Book invalid or repeated product columns")
+        rows, seen = [], set()
+        for line, r in enumerate(raw[start + 1:], start + 2):
+            if not any(field.strip() for field in r):
                 continue
+            if len(r) != len(header):
+                raise ValueError(f"Purple Book incomplete product row {line}")
             d = dict(zip(header, r))
-            if d.get("Applicant") == "Applicant":
-                continue
+            bla = d["BLA Number"].strip()
+            product_no = d["Product Number"].strip()
+            if not re.fullmatch("[0-9]{6}", bla) or not re.fullmatch("[0-9]{3}", product_no):
+                raise ValueError(f"Purple Book invalid product ID on row {line}")
+            if (bla, product_no) in seen:
+                raise ValueError(f"Purple Book duplicate product BLA{bla}/{product_no}")
+            seen.add((bla, product_no))
             lic = (d.get("License Type") or "").strip()
-            bla = (d.get("BLA Number") or "").strip()
+            # An unrecognised status must never be interpreted via a substring.
+            if "License Type" in d and lic not in {"351(a)", "351(k) Interchangeable", "351(k) Biosimilar"}:
+                raise ValueError(f"Purple Book unknown License Type on row {line}: {lic!r}")
             rows.append((
-                bla, (d.get("Product Number") or "").strip(),
-                normalize_appl_no(f"BLA{bla}") if bla else None,
+                bla, product_no, f"BLA{bla}",
                 (d.get("Applicant") or "").strip(),
                 (d.get("Proprietary Name") or "").strip(),
                 (d.get("Proper Name") or "").strip(),
                 norm_key(d.get("Proper Name")),
                 lic,
-                1 if "interchangeable" in lic.lower() else 0,
-                1 if "biosimilar" in lic.lower() else 0,
+                int(lic == "351(k) Interchangeable"),
+                int(lic == "351(k) Biosimilar"),
                 (d.get("Strength") or "").strip(),
                 (d.get("Dosage Form") or "").strip().upper(),
                 (d.get("Route of Administration") or "").strip().upper(),
@@ -335,7 +408,7 @@ class Builder:
         n_inter = sum(1 for r in rows if r[8])
         n_bios = sum(1 for r in rows if r[9])
         self.stat("purple_book", "products_loaded", len(rows), note=PB_CSV.name)
-        self.stat("purple_book", "reference_351a", len(rows) - n_inter - n_bios, len(rows))
+        self.stat("purple_book", "reference_351a", sum(r[7] == "351(a)" for r in rows), len(rows))
         self.stat("purple_book", "biosimilar_351k", n_bios, len(rows))
         self.stat("purple_book", "interchangeable_351k", n_inter, len(rows))
         self.stat("purple_book", "distinct_bla", len({r[0] for r in rows}))
