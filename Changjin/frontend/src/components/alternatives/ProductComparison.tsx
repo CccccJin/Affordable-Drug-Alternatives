@@ -232,9 +232,14 @@ const ProductSelect = ({
     label={label}
     value={value}
     disabled={!options.size}
+    helperText={value && [value, options.get(value)?.applicant].filter(Boolean).join(' · ')}
     onChange={event => onChange(event.target.value)}
-    slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
-    sx={{ minWidth: 0 }}
+    slotProps={{
+      select: { native: true },
+      inputLabel: { shrink: true },
+      formHelperText: { sx: { mx: 0.5, lineHeight: 1.4, overflowWrap: 'anywhere' } },
+    }}
+    sx={{ minWidth: 0, '& select': { textOverflow: 'ellipsis' } }}
   >
     <option value="">Choose a product</option>
     {productOptions(options, query, first)}

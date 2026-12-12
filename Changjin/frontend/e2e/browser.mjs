@@ -2452,3 +2452,29 @@ test('each index distinguishes the extract date from source editions and the sna
     await noOverflow();
   }
 });
+
+test('both selected FDA IDs and applicants remain readable beside the product controls on phones', async () => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  const ids = ['NDA020702/002', 'ANDA091226/002'];
+  await go('/alternatives?' + new URLSearchParams({ drug: 'Lipitor 20 mg', snapshot,
+    first: ids[0], second: ids[1] }));
+  await byRole('button', 'Swap products').waitFor();
+  for (const order of [ids, [...ids].reverse()]) {
+    if (order !== ids) {
+      await byRole('button', 'Swap products').click();
+      await visible(/higher than the first per EA/);
+    }
+    for (const [i, label] of ['First product', 'Second product'].entries()) {
+      const select = page.getByLabel(label, { exact: true });
+      assert.equal(await select.inputValue(), order[i]);
+      const member = groups.flatMap(g => g.mem).find(m => m.a + '/' + m.no === order[i]);
+      const helper = await select.evaluate(field => {
+        const description = document.getElementById(field.getAttribute('aria-describedby'));
+        return description && description.getBoundingClientRect().height > 0 &&
+          description.scrollWidth <= description.clientWidth + 1 ? description.innerText : '';
+      });
+      assert.ok(helper.includes(order[i]) && helper.includes(member.m), label + ' ' + helper);
+    }
+    await noOverflow();
+  }
+});
