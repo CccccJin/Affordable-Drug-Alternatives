@@ -1,20 +1,10 @@
 /**
  * Chemical-space projection and clustering over Morgan fingerprints.
  *
- * What this replaces: the scatter plot used to place each compound at
- * `sin(hash(smiles))`, `cos(hash(smiles))` plus `Math.random()` noise, and
- * "clustered" the result by slicing that cloud into five wedges by polar angle.
- * The axes were labelled PC1/PC2. Nothing in it touched chemistry, the layout
- * changed on every re-render, and a scatter of molecules in two dimensions is a
- * standard enough figure that a reader would infer real structure from it.
- *
- * Everything here is computed from the same Morgan fingerprints the search
- * uses, and is deterministic: the same result set always produces the same
- * picture.
- *
- * Both algorithms are O(n²) in the number of points, which is fine because the
- * plot only ever shows one page of results (<= 50). They are not meant for the
- * 5,000-compound corpus.
+ * The chart uses the verified fingerprints of the filtered results, in
+ * original search rank order. Both algorithms need quadratic storage in
+ * the number of plotted compounds, so they run on the returned set (at
+ * most 50 in the UI), never on the complete ChEMBL export.
  */
 import { tanimoto } from './fingerprintStore';
 

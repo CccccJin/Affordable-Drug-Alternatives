@@ -8,9 +8,9 @@ computed in the browser by the RDKit WASM module the frontend already ships.
 Exact queries reuse the stored fingerprint. Other structures require one
 browser fingerprint before the same scan of the corpus.
 
-Parameters match ``chem.py`` (Morgan, radius 2, 1024 bits) so a score shown by
-the static demo is the same number the FastAPI ``/search`` endpoint would
-return for the same pair.
+The geometry matches ``chem.py`` (Morgan, radius 2, 1024 bits). The website
+compares the stored bytes. A different source or preprocessing step can
+change a search result even with the same geometry.
 
 Output is a flat binary blob rather than base64-in-JSON: base64 costs 33% and
 a parse pass, while ``fetch().arrayBuffer()`` hands the bytes straight to a
@@ -100,9 +100,8 @@ def main() -> Path:
         "records": len(compounds),
         "unparseable": len(rejected),
         "note": (
-            "Row i corresponds to record i of compounds.json; regenerate both "
-            "together. Matches chem.py, so scores equal the FastAPI /search "
-            "endpoint's."
+            "Row i corresponds to record i of compounds.json. Regenerate both files together. "
+            "Compare only fingerprints with the same algorithm, radius and bit count."
         ),
     }
     METADATA.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")

@@ -7,14 +7,8 @@
  * `metadata.json` rather than being hard-coded here, so regenerating the export
  * with different parameters cannot leave the two sides silently disagreeing.
  *
- * This replaces a bigram overlap over SMILES *text*, which is not a chemical
- * measurement at all -- "CCO" and "OCC" are the same molecule and score 0.0,
- * while two unrelated molecules sharing common substrings score high. Tanimoto
- * over Morgan bits is what the FastAPI `/search` endpoint computes, and with
- * the same radius and bit count the demo now returns the same numbers.
- *
- * 5,000 records x 128 bytes is 625 KB (165 KB gzipped) and one scan is ~640k
- * byte-popcounts, well under a frame.
+ * At 84,818 rows and 128 bytes per record a complete scan reads 10,856,704
+ * packed bytes. Both sides of the comparison must use the recorded geometry.
  */
 
 import { readSnapshotJson, verifyRelease } from '../api/release.ts';

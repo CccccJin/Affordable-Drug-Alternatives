@@ -1,15 +1,10 @@
 /**
  * Search over the static demo corpus that ships with the GitHub Pages build.
  *
- * Not a mock: structural similarity here is a real Morgan/Tanimoto computation,
- * with the corpus fingerprinted offline by `export_demo_fingerprints.py` and
- * the query fingerprinted in the browser by RDKit's WASM build. Radius and bit
- * count match `chem.py`, so a score shown here is the score the FastAPI
- * `/search` endpoint would return for the same pair.
- *
- * What is still static rather than computed: property values (read from the
- * export, not recalculated) and the post-processing block, which the Python
- * `DrugPostProcessor` produces from data the static build does not carry.
+ * Named and exact stored structures reuse verified Morgan fingerprints.
+ * RDKit computes a query fingerprint for other valid structures in the
+ * browser. Property filters read the aligned descriptor export. Optional
+ * clustering uses the returned subset and the same fingerprint bytes.
  */
 import type {
   SearchRequest,
@@ -34,16 +29,7 @@ import {
 } from '../search/fingerprintStore';
 import { butinaCluster, similarityMatrix } from '../search/chemicalSpace';
 
-/**
- * Tanimoto floor for a compound to appear in results.
- *
- * The previous value of 0.7 was calibrated against a bigram score that ranged
- * 0.35-0.9 and had nothing to do with chemistry. Against real Morgan/Tanimoto
- * over this 5,000-compound corpus, 0.7 returns 0-3 neighbours -- aspirin gets
- * none at all -- because 0.7 is the conventional cutoff for "highly similar",
- * not for "worth showing". 0.4 returns 6-25, which is a ranked list a user can
- * actually read.
- */
+/** Search threshold for displaying structural neighbours. It has no clinical meaning. */
 export const DEFAULT_SIMILARITY_THRESHOLD = 0.4;
 
 type StaticCompoundRecord = Omit<Compound, 'similarity'>;

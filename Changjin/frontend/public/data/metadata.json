@@ -21,7 +21,7 @@
     "bytes_per_record": 128,
     "records": 84818,
     "unparseable": 0,
-    "note": "Row i corresponds to record i of compounds.json; regenerate both together. Matches chem.py, so scores equal the FastAPI /search endpoint's."
+    "note": "Row i corresponds to record i of compounds.json. Regenerate both files together. Compare only fingerprints with the same algorithm, radius and bit count."
   },
   "field_names": {
     "chembl_id": "id",
@@ -37,7 +37,7 @@
     "heavy_atoms": "ha",
     "cns_mpo": "cns"
   },
-  "selection": "Every ChEMBL compound carrying a synonym, ordered so that anything the FDA Orange/Purple Book exports can adjudicate comes first. The 2.39M unnamed screening entries are excluded: nobody searches for them by name.",
+  "selection": "ChEMBL records with a synonym and a parseable canonical SMILES. Synonyms found in the FDA name indexes at selection time were prioritized. A matching name cannot identify an FDA product on its own.",
   "generated": "2026-09-01",
   "descriptors": {
     "file": "descriptors.json",

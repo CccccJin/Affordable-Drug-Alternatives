@@ -182,9 +182,9 @@ def write(compounds: list[dict]) -> None:
                  "compounds[i]. Loaded only when something needs a descriptor."),
     }
     metadata["selection"] = (
-        "Every ChEMBL compound carrying a synonym, ordered so that anything the "
-        "FDA Orange/Purple Book exports can adjudicate comes first. The 2.39M "
-        "unnamed screening entries are excluded: nobody searches for them by name."
+        "ChEMBL records with a synonym and a parseable canonical SMILES. Synonyms found in "
+        "the FDA name indexes at selection time were prioritized. A matching name cannot "
+        "identify an FDA product on its own."
     )
     metadata["generated"] = date.today().isoformat()
     (DATA / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n",

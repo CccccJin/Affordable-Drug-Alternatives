@@ -117,8 +117,8 @@ def test_metadata_describes_the_geometry_the_frontend_reads():
 
 
 @needs_export
-def test_parameters_match_the_backend_search_endpoint():
-    """A demo score must equal what FastAPI /search would return for the pair."""
+def test_export_and_python_fingerprinting_agree_for_the_same_input():
+    """Check the packed bytes for one shared SMILES and Morgan geometry."""
     from chem import smiles_to_fingerprint
     from rdkit.DataStructs import BitVectToBinaryText
 
