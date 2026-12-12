@@ -1948,3 +1948,56 @@ test('when clipboard access fails a phone can select a clean, complete compariso
   await manual.waitFor({ state: 'detached' });
   assert.equal(await page.getByLabel('First product').inputValue(), 'ANDA216932/001');
 });
+
+test('the animated introduction keeps every chapter under the header and the controls on short screens', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 900, height: 500 });
+  await go('/');
+  const steps = byRole('navigation', 'Introduction chapters').getByRole('button');
+  await steps.first().waitFor();
+  const reachable = control => control.evaluate(button => {
+    const r = button.getBoundingClientRect();
+    return r.top >= document.querySelector('header').getBoundingClientRect().bottom &&
+      r.bottom <= innerHeight + 1 &&
+      button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  for (const [width, height, index] of [[900, 500, 1], [640, 360, 2], [320, 480, 3],
+    [740, 535, 4], [1024, 550, 0]]) {
+    await page.setViewportSize({ width, height });
+    const step = steps.nth(index);
+    assert.ok(await reachable(step), 'step ' + index + ' at ' + width + '×' + height);
+    await step.click();
+    await page.waitForFunction(i => document.querySelectorAll('nav[aria-label="Introduction chapters"] button')[i]
+      ?.getAttribute('aria-current') === 'step', index);
+    const heading = page.getByRole('article').getByRole('heading');
+    await heading.waitFor();
+    assert.ok(await reachable(heading), 'heading ' + index);
+    await noOverflow();
+  }
+  await byRole('combobox', /Drug name/i).waitFor();
+});
+
+test('compact phones and landscape displays keep the last chapter title and both actions between the controls', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 580, height: 320 });
+  await go('/');
+  const nav = byRole('navigation', 'Introduction chapters');
+  await nav.getByRole('button').last().click();
+  const action = byRole('button', /Explore Compounds/);
+  await action.waitFor();
+  for (const [width, height] of [[580,320],[320,390]]) {
+    await page.setViewportSize({ width, height });
+    await nav.getByRole('button').last().click();
+    await action.waitFor();
+    await page.getByRole('article').evaluate(el =>
+      Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {}))));
+    const { start, end, header, controls, art } = await page.evaluate(() => {
+      const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+      const copy = bounds('article[aria-hidden=false]');
+      return { start: copy.top, end: copy.bottom, header: bounds('header').bottom,
+        controls: bounds('nav[aria-label="Introduction chapters"]').top, art: bounds('.pill-word').bottom };
+    });
+    assert.ok(start >= Math.max(header, art) && end < controls, JSON.stringify({width,height,start,end,header,controls,art}));
+    await noOverflow();
+  }
+});

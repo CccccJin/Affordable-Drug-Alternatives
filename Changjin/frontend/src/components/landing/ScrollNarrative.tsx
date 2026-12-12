@@ -48,8 +48,10 @@ export function ScrollNarrative() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState(0);
   const reducedBySystem = useMediaQuery('(prefers-reduced-motion: reduce)', { noSsr: true });
+  // Below this height a sticky stage would put the navigation outside the viewport.
+  const compact = useMediaQuery('(max-height: 318px), (max-width: 579px) and (max-height: 460px)', { noSsr: true });
   const [paused, setPaused] = useState(false);
-  const reduced = reducedBySystem || paused;
+  const reduced = reducedBySystem || compact || paused;
   const [ready, setReady] = useState(false);
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
 
@@ -120,6 +122,8 @@ export function ScrollNarrative() {
   const enter = () => navigate('/search');
   const selectChapter = (index: number) => {
     if (reduced) {
+      // Rotating into a compact layout can leave the new chapter behind the sticky header.
+      window.scrollTo({ top: 0, behavior: 'instant' });
       setActive(index);
       return;
     }
@@ -144,7 +148,7 @@ export function ScrollNarrative() {
             {headerSlot &&
               createPortal(
                 <div className="pill-header-controls">
-                  {!reducedBySystem && (
+                  {!reducedBySystem && !compact && (
                     <button
                       type="button"
                       aria-pressed={paused}
