@@ -12,7 +12,7 @@ import json
 import re
 import sqlite3
 from collections import defaultdict
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .nadac import BRAND_CLASSES, NADAC_DISCLAIMER, package_count, package_fields
@@ -121,7 +121,7 @@ def build_payload(conn) -> dict:
             "orange_book": note("orange_book", "products_loaded") or "products.txt",
             "nadac_week": note("nadac", "as_of") or note("nadac", "price_as_of"),
             "openfda_ndc": note("openfda_ndc", "export_date"),
-            "generated": date.today().isoformat(),
+            "generated": datetime.now(timezone.utc).date().isoformat(),
             # A sentence for a reader; `cost_basis` below is the enum for a
             # caller. Neither stands in for the other.
             "cost_disclaimer": NADAC_DISCLAIMER,

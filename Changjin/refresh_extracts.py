@@ -9,13 +9,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pickle
 import re
 import shutil
 import sqlite3
 import tempfile
 import zipfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,12 @@ from subst_data import (biologic_sanity, build_db, export_atc_classes, export_bi
 
 CACHE = build_db.CACHE
 RX_CACHE = "rxnav_atc.sqlite"
+SOURCE_FILES = (
+    "orangebook/EOBZIP.zip", "orangebook/products.txt",
+    "orangebook/patent.txt", "orangebook/exclusivity.txt",
+    "purplebook/purplebook.csv", "openfda/" + build_db.NDC_JSON.name,
+    "nadac/nadac_current.csv",
+)
 
 
 def audit_ob(groups, conn=None, *, expected_count=None):
@@ -138,9 +145,12 @@ def _prepare(root, stage, offline):
         purple = export_biologics.build_payload(conn)
         issues = audit_ob(orange["groups"], conn, expected_count=orange["meta"]["coverage"]["packages"])
     data = {"substitutability.json": orange, "biologics.json": purple, "atc_classes.json": payload}
+    # One release day even when an overnight build spans midnight.
+    generated = datetime.now(timezone.utc).date().isoformat()
     for name, item in data.items():
         if not item["groups"]:
             raise ValueError(f"Empty dataset {name}")
+        item["meta"]["generated"] = generated
         item["meta"]["sources"] = {k: versions[k] for k in EXTRACTS[name][1]}
     snapshot = snapshot_id(data)
     for name, item in data.items():
@@ -154,24 +164,87 @@ def _prepare(root, stage, offline):
         raise ValueError(f"{len(issues)} release errors: {issues[:8]}")
 
 
+def _publish(files: list[tuple[Path, Path]]):
+    """Replace complete files only and undo earlier replacements on a write error.
+
+    Keep the new bytes and the recovery files beside each destination, including
+    when the working cache and frontend are on different filesystems.
+    """
+    work: dict[Path, Path] = {}
+    ready: list[tuple[Path, Path, Path | None]] = []
+    installed: list[tuple[Path, Path | None]] = []
+    keep_backups = False
+    try:
+        for i, (source, target) in enumerate(files):
+            parent = target.parent
+            if parent not in work:
+                parent.mkdir(parents=True, exist_ok=True)
+                work[parent] = Path(tempfile.mkdtemp(prefix=".refresh-", dir=parent))
+            pending = work[parent] / f"{i}.new"
+            shutil.copy2(source, pending)
+            backup = None
+            if target.exists() or target.is_symlink():
+                if target.is_symlink() or not target.is_file():
+                    raise ValueError(f"Expected a regular release file at {target}")
+                backup = work[parent] / f"{i}.old"
+                try:
+                    os.link(target, backup)
+                except OSError:
+                    shutil.copy2(target, backup)
+            ready.append((pending, target, backup))
+        for pending, target, backup in ready:
+            pending.replace(target)
+            installed.append((target, backup))
+    except BaseException as error:
+        for target, backup in reversed(installed):
+            try:
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    backup.replace(target)
+            except OSError as recovery_error:
+                keep_backups = True
+                error.add_note(f"Could not restore {target} from {backup}: {recovery_error}")
+        raise
+    finally:
+        if not keep_backups:
+            for folder in work.values():
+                shutil.rmtree(folder, ignore_errors=True)
+
+
+@contextmanager
+def _release_lock():
+    # SQLite releases the lock even if the process dies. Keep the same inode
+    # across refreshes so two writers can never acquire different lock files.
+    with closing(sqlite3.connect(CACHE / ".refresh.lock", timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise RuntimeError("Data refresh already in progress") from exc
+            raise
+        yield
+
+
 def refresh(offline: Path | None = None):
     CACHE.mkdir(exist_ok=True)
     if offline and not (offline / RX_CACHE).is_file():
         raise ValueError("Incomplete source cache. Run python refresh_extracts.py to fetch the full release.")
-    with tempfile.TemporaryDirectory(dir=CACHE) as temp:
+    with _release_lock(), tempfile.TemporaryDirectory(dir=CACHE) as temp:
         stage = Path(temp)
         root = offline or stage
         if not offline:
             _download(root)
         _prepare(root, stage, bool(offline))
         # No working file is replaced before every dataset passes validation.
-        for folder in ("orangebook", "purplebook", "openfda", "nadac"):
-            if root.resolve() != CACHE.resolve():
-                shutil.copytree(root / folder, CACHE / folder, dirs_exist_ok=True)
+        files = []
+        if root.resolve() != CACHE.resolve():
+            files.extend((root / name, CACHE / name) for name in SOURCE_FILES if (root / name).is_file())
         for filename in ("substitutability.sqlite", "structures.pkl", "ingredient_atc.pkl", RX_CACHE):
-            (stage / filename).replace(CACHE / filename)
+            files.append((stage / filename, CACHE / filename))
         for filename in EXTRACTS:
-            (stage / filename).replace(DATA / filename)
+            files.append((stage / filename, DATA / filename))
+        _publish(files)
 
 
 if __name__ == "__main__":

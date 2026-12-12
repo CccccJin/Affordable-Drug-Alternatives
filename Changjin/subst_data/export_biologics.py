@@ -15,7 +15,7 @@ from collections import defaultdict
 
 from .grade import biologic_relationship, catalogue_payload, reference_key
 from .nadac import NADAC_DISCLAIMER, PACKAGE_JOIN, package_count, package_fields
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 
 CACHE = Path(__file__).resolve().parent / "cache"
@@ -200,7 +200,7 @@ def build_payload(conn) -> dict:
             "purple_book": "purplebook.csv",
             "cost_disclaimer": NADAC_DISCLAIMER,
             "rules": catalogue_payload(["A3", "B4", "B5", "B6", "U3"]),
-            "generated": date.today().isoformat(),
+            "generated": datetime.now(timezone.utc).date().isoformat(),
             # Every figure here is NADAC. Stated for a caller, not a reader.
             "cost_basis": "acquisition_cost",
             "coverage": {

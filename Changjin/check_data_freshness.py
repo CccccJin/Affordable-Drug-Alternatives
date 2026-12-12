@@ -26,7 +26,7 @@ import json
 import re
 import os
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent / "frontend" / "public" / "data"
@@ -55,7 +55,7 @@ def snapshot_id(data: dict) -> str:
 
 def check(today: date | None = None, data_dir: Path | None = None) -> list[dict]:
     """Fail closed on missing source versions, clock errors and partial releases."""
-    today = today or date.today()
+    today = today or datetime.now(timezone.utc).date()
     report = []
     snapshots, data = set(), {}
     source_versions: dict[str, set[tuple[date, str]]] = {}

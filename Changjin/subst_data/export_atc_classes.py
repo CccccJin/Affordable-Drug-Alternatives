@@ -36,7 +36,7 @@ import json
 import pickle
 import sqlite3
 from collections import defaultdict
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
@@ -171,7 +171,7 @@ def build(atc_path: Path | None = None, db_path: Path | None = None,
     return {
         "meta": {
             "source": "WHO ATC via RxNorm/RxClass",
-            "generated": date.today().isoformat(),
+            "generated": datetime.now(timezone.utc).date().isoformat(),
             # This panel is one rule. Naming it, and carrying its catalogue
             # entry, replaces the sentence this export used to restate -- a
             # second copy of what `grade.py` says about C2, free to drift.
