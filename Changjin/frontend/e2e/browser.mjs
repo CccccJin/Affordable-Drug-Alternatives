@@ -2650,3 +2650,41 @@ test('a phone can read a complete scatter tooltip and select the indicated clust
     await noOverflow();
   }
 });
+
+test('keyboard cluster details account for every exported compound, including overlapping points', async () => {
+  await page.setViewportSize({ width: 320, height: 670 });
+  await go('/results?query=Aspirin&type=name');
+  await byRole('tab', 'Analytics').click();
+  const choices = byRole('button', /Cluster \d+.*compounds?/);
+  await choices.first().waitFor();
+  const viewed = new Map();
+  for (const button of await choices.all()) {
+    const [, id, size] = (await button.innerText()).match(/Cluster (\d+)\s+(\d+) compounds?/);
+    await button.press('Enter');
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    const members = byRole('list', 'Members of cluster ' + id);
+    assert.equal(await members.count(), 1, 'keyboard users can inspect cluster ' + id);
+    const rows = await members.getByRole('listitem').allTextContents();
+    assert.equal(rows.length, Number(size));
+    for (const row of rows) {
+      const chembl = row.match(/\bCHEMBL\d+/)?.[0];
+      assert.ok(chembl, row);
+      assert.equal(viewed.has(chembl), false, 'duplicate ' + chembl);
+      viewed.set(chembl, row);
+    }
+    await noOverflow();
+  }
+  await choices.last().press('Space');
+  assert.equal(await byRole('list', /Members of cluster/).count(), 0);
+  await byRole('tab', /Compounds \(/).click();
+  await byRole('button', 'Export').first().click();
+  await byRole('radio', /JSON/).check();
+  const { compounds } = await download(/Export \d+ compounds/);
+  assert.equal(viewed.size, compounds.length);
+  for (const row of compounds) {
+    const summary = viewed.get(row.chembl_id);
+    assert.ok(summary, row.chembl_id);
+    if (row.pref_name) assert.ok(summary.includes(row.pref_name), summary);
+    assert.ok(summary.includes(row.similarity.toFixed(3)), summary);
+  }
+});

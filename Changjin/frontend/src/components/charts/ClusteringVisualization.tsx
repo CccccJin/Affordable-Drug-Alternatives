@@ -36,6 +36,8 @@ import { buildChemicalSpace } from '../../services/search/chemicalSpace';
  */
 const CLUSTER_CUTOFF = 0.6;
 
+const compoundCount = (count: number) => count === 1 ? '1 compound' : `${count} compounds`;
+
 interface ClusteringVisualizationProps {
   compounds: Compound[];
   className?: string;
@@ -153,6 +155,9 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
     return { points, clusters };
   }, [space, compounds]);
 
+  const selected = clusteringData.clusters.find(cluster => cluster.id === selectedCluster);
+  const detailsId = React.useId();
+
   const getColor = (cluster: number, value?: number) => {
     if (colorScheme === 'similarity' && value !== undefined) {
       // Color by similarity
@@ -192,11 +197,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
     );
   };
 
-  const handlePointClick = (data: ClusterPoint) => {
-    if (data) {
-      setSelectedCluster(data.cluster);
-    }
-  };
+  const handlePointClick = (data: ClusterPoint) => setSelectedCluster(data.cluster);
 
   const CustomTooltip = ({ active, payload }: { active?: boolean; payload?: Array<{ payload: ClusterPoint }> }) => {
     if (active && payload && payload.length) {
@@ -253,7 +254,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 3 }}>
           {/* Scatter Plot */}
-          <Box>
+          <Box sx={{ minWidth: 0 }}>
             {spaceError && <Alert severity="error" sx={{ mb: 2 }}>{spaceError}</Alert>}
 
             {/* Constant height, and the chart mounts only once the projection is
@@ -309,7 +310,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
               <Typography variant="caption">0</Typography><Box role="img" aria-label="Similarity color scale, 0 to 1" sx={{ width: 120, height: 8, borderRadius: 1, background: 'linear-gradient(90deg, rgb(255,100,0), rgb(0,100,255))' }} /><Typography variant="caption">1 · similarity</Typography>
             </Box>}
             <Typography variant="body2" color="text.secondary">
-              Click a point for its cluster. Colours show {
+              Select a point or cluster to see its members below. Colors show {
                 colorScheme === 'similarity' ? 'similarity to the query' : 'cluster assignment'
               }.
             </Typography>
@@ -335,6 +336,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                     component="button"
                     type="button"
                     aria-pressed={selectedCluster === cluster.id}
+                    aria-controls={selectedCluster === cluster.id ? detailsId : undefined}
                     onClick={() => setSelectedCluster(current => current === cluster.id ? null : cluster.id)}
                     sx={{
                       p: 2,
@@ -366,7 +368,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                             Cluster {cluster.id}
                           </Typography>
                           <Chip
-                            label={`${cluster.compounds.length} compounds`}
+                            label={compoundCount(cluster.compounds.length)}
                             size="small"
                             variant="outlined"
                           />
@@ -393,18 +395,45 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
               </Typography>
             )}
 
-            {selectedCluster !== null && (
-              <Box sx={{ mt: 2, p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
-                <Typography variant="subtitle2" component="h5" gutterBottom>
-                  Cluster {selectedCluster} Details
-                </Typography>
-                <Typography variant="body2">
-                  {clusteringData.clusters.find(c => c.id === selectedCluster)?.compounds.length || 0}{' '}
-                  compounds with Tanimoto similarity ≥ {CLUSTER_CUTOFF} to the cluster representative.
-                </Typography>
-              </Box>
+          </Box>
+        </Box>
+
+        <Box id={detailsId}>
+          <Box aria-live="polite" aria-atomic="true">
+            {selected && (
+              <Typography variant="subtitle1" component="h5" sx={{ mt: 3 }}>
+                Cluster {selected.id} Details
+              </Typography>
             )}
           </Box>
+          {selected && (
+            <>
+              <Typography variant="body2" color="text.secondary">
+                {compoundCount(selected.compounds.length)} · Scores show Tanimoto similarity to your query.
+              </Typography>
+              <Box component="ul" aria-label={`Members of cluster ${selected.id}`}
+                sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
+                  listStyle: 'none', p: 0, gap: 1, mt: 1.5, mb: 0 }}>
+                {selected.compounds.map(compound => (
+                  <Box key={compound.chembl_id} component="li" sx={{
+                    borderRadius: 1, p: 1.5, bgcolor: 'action.hover', overflowWrap: 'anywhere',
+                  }}>
+                    <Box sx={{ display: 'flex', gap: 1, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                      <Typography component="span" variant="body2" fontWeight={700}>
+                        {compound.chembl_id}
+                      </Typography>{' '}
+                      <Typography component="span" variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {compound.similarity.toFixed(3)}
+                      </Typography>
+                    </Box>
+                    {compound.pref_name && <Typography variant="body2" color="text.secondary">
+                      {compound.pref_name}
+                    </Typography>}
+                  </Box>
+                ))}
+              </Box>
+            </>
+          )}
         </Box>
 
         {/* Cluster Statistics */}
@@ -427,7 +456,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                   Largest Cluster
                 </Typography>
                 <Typography variant="h6" component="p">
-                  {Math.max(...clusteringData.clusters.map(c => c.compounds.length))} compounds
+                  {compoundCount(clusteringData.clusters[0].compounds.length)}
                 </Typography>
               </Box>
               <Box>
