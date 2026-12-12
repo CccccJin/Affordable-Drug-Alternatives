@@ -1807,3 +1807,62 @@ test('an unfinished edit keeps the earlier FDA or ATC query explicit and can be 
     assert.equal(await byRole('button', 'Restore search').count(), 0);
   }
 });
+
+test('a Purple Book presentation restricts products, license evidence and comparison to one exact device', async () => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await go('/alternatives?drug=Humira');
+  await visible(/licensed presentations/i);
+  const filter = byRole('combobox', 'Biologic presentation');
+  assert.equal(await filter.count(), 1);
+  const humira = (await dataset('biologics.json')).groups.find(g => g.ref === 'Humira');
+  const expected = humira.mem.filter(m => m.s === '40MG/0.8ML' && m.device === 'Autoinjector'
+    && m.df === 'INJECTION' && m.r === 'SUBCUTANEOUS').map(m => m.a + '/' + m.no);
+  assert.equal(expected.length, 9);
+  await filter.selectOption({ label: '40MG/0.8ML · Autoinjector · INJECTION · SUBCUTANEOUS' });
+  await visible('9 of 62 licensed presentations');
+  await byRole('button', 'Show all 9 products').click();
+  const records = byRole('list', /Purple Book products/);
+  const ids = await records.getByRole('link').allTextContents();
+  assert.deepEqual(new Set(ids), new Set(expected));
+  assert.doesNotMatch(await records.innerText(), /Syringe|Vial/i);
+  await visible('B5');
+  await byRole('button', /Evidence.*9 Purple Book records/).click();
+  await visible(/purplebook\.csv · BLA125057\/001/);
+  assert.equal(await page.getByText(/purplebook\.csv · BLA/).count(), 9);
+  await page.getByText('Compare two products', { exact: true }).click();
+  const options = page.getByLabel('First product').locator('option');
+  assert.deepEqual(new Set(await options.evaluateAll(opts => opts.map(o => o.value).filter(Boolean))), new Set(expected));
+  await noOverflow();
+  await filter.selectOption('');
+  await visible('62 licensed presentations');
+  assert.equal(await options.count(), 63);
+  assert.equal(await records.getByRole('link').count(), 6);
+});
+
+test('families of the same molecule name the reference and hide cost pairs from other presentations', async () => {
+  await go('/alternatives?drug=Denosumab');
+  await visible('2 biologic families for Denosumab');
+  const prolia = byRole('heading', 'DENOSUMAB · Prolia');
+  const xgeva = byRole('heading', 'DENOSUMAB · Xgeva');
+  assert.equal(await prolia.count(), 1);
+  assert.equal(await xgeva.count(), 1);
+  const button = byRole('button', 'Review this pair');
+  assert.equal(await button.count(), 1);
+  const filter = byRole('combobox', 'Biologic presentation');
+  await filter.selectOption({ label: 'Prolia · 60MG/ML · Single-Dose Vial · INJECTION · SUBCUTANEOUS' });
+  await visible('1 of 12 licensed presentations');
+  assert.equal(await button.count(), 0);
+  assert.equal(await xgeva.count(), 0);
+  const row = page.getByRole('table').filter({ hasText: 'Single-Dose Vial' });
+  assert.equal(await row.getByRole('row').count(), 2);
+  assert.match(await row.innerText(), /Bildyos\s+BLA761444\/001/);
+  assert.match(await row.innerText(), /No matching reference presentation/);
+  assert.doesNotMatch(await row.innerText(), /Syringe|BLA761444\/002|812\.725|Interchangeable with/);
+  await filter.selectOption({ label: 'Prolia · 60MG/ML · Pre-Filled Syringe · INJECTION · SUBCUTANEOUS' });
+  await visible('11 of 12 licensed presentations');
+  await button.click();
+  const compared = byRole('table', 'Selected products');
+  await compared.waitFor();
+  assert.match(await compared.innerText(), /Prolia\s+Bildyos/);
+  assert.doesNotMatch(await compared.innerText(), /Vial|Xgeva/);
+});

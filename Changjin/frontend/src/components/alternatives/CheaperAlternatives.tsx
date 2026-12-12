@@ -19,7 +19,6 @@ import { isProductId } from '../substitutability/groups';
 import { products } from './compareProducts';
 import { ClinicalDisclaimer } from '../substitutability/ClinicalDisclaimer';
 import { NadacDisclaimer } from '../substitutability/NadacDisclaimer';
-import { BiologicFamilyCard } from '../substitutability/BiologicFamilyCard';
 import { AtcClassPanel } from '../substitutability/AtcClassPanel';
 import { useAtcClasses } from '../../hooks/useAtcClasses';
 import { BatchReview } from './BatchReview';
@@ -410,16 +409,6 @@ const Lookup: React.FC = () => {
               purple={purple.data}
             />
           )}
-
-          {!selecting &&
-            result.biologics.map(family => (
-              <BiologicFamilyCard
-                key={family.molecule + family.referenceProduct}
-                family={family}
-                lookup={{ drug: query, snapshot: pb?.snapshot }}
-                onReview={pb?.snapshot ? reviewPair : undefined}
-              />
-            ))}
 
           {!selecting && classes}
           <NadacDisclaimer />

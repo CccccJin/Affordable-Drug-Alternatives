@@ -91,16 +91,17 @@ export const BiologicFamilyCard: React.FC<{
   onReview?: (first: string, second: string) => void;
 }> = ({ family, onReview, lookup }) => {
   const narrow = useMediaQuery('(max-width: 799px)');
+  const title = [family.molecule, family.referenceProduct].filter(Boolean).join(' · ');
   const rows = namedFirst(family.members, lookup?.drug);
   return (
     <Box sx={{ mb: 4 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
         <Chip label="Biologic" size="small" color="primary" sx={{ fontWeight: 600 }} />
         <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
-          {family.molecule}
+          {title}
         </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {family.memberCount} licensed presentation{family.memberCount === 1 ? '' : 's'}
+        <Typography variant="body2" color="text.secondary" role="status">
+          {rows.length !== family.memberCount && rows.length + ' of '}{family.memberCount} licensed presentation{family.memberCount === 1 ? '' : 's'}
         </Typography>
       </Box>
 
@@ -146,7 +147,7 @@ export const BiologicFamilyCard: React.FC<{
       {narrow ? (
         <MobileProducts
           lookup={lookup}
-          label={'Purple Book products for ' + family.molecule}
+          label={'Purple Book products for ' + title}
           members={rows}
           relationship={member => relationshipChip(member, family)}
         />
@@ -208,7 +209,7 @@ export const BiologicFamilyCard: React.FC<{
       <Accordion disableGutters elevation={0} sx={{ bgcolor: 'transparent' }}>
         <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0 }}>
           <Typography variant="body2" color="text.secondary">
-            Evidence — {family.memberCount} Purple Book records
+            Evidence — {rows.length} Purple Book record{rows.length === 1 ? '' : 's'}
           </Typography>
         </AccordionSummary>
         <AccordionDetails sx={{ px: 0, pt: 0 }}>
