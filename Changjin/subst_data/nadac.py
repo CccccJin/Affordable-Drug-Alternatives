@@ -218,7 +218,7 @@ def package_count(groups) -> int:
                 for quote in (member, *member.get("other_packages", ())) if quote["ndc"]})
 
 
-def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
+def load(conn: sqlite3.Connection, path: Path | None = None, *, full_release=False) -> list[tuple]:
     """Load each NDC's newest acquisition cost; return build stats."""
     from .ndcutil import normalize_ndc9
 
@@ -236,6 +236,8 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     with path.open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         required = {"NDC", "NADAC Per Unit", "Effective Date", "As of Date", "Pricing Unit"}
+        if full_release:
+            required.add("Classification for Rate Setting")
         columns = reader.fieldnames or []
         missing = required.difference(columns)
         if missing or len(columns) != len(set(columns)):
@@ -250,21 +252,37 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 latest.clear()
                 ambiguous.clear()
                 as_of = survey
-            if survey < as_of:
+            if survey < as_of and not full_release:
                 continue
             ndc11 = (r.get("NDC") or "").strip()
             if not ndc11.isascii() or not ndc11.isdecimal() or len(ndc11) != 11:
+                if full_release:
+                    raise ValueError(f"Invalid NADAC package number at row {reader.line_num}")
                 bad_ndc += 1
                 continue
             unit = (r.get("Pricing Unit") or "").strip().upper()
+            label = (r.get("Classification for Rate Setting") or "").strip().upper()
+            if full_release and (None in r or None in r.values() or label not in (*BRAND_CLASSES, "G")):
+                raise ValueError(f"Invalid NADAC columns or classification at row {reader.line_num}")
             try:
-                amount = float(r["NADAC Per Unit"])
+                raw_amount = r["NADAC Per Unit"].strip()
+                # float() also accepts underscores and exponents. They are not
+                # survey decimals and the export only carries five places.
+                if not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,5})?|\.[0-9]{1,5}", raw_amount):
+                    raise ValueError("Invalid decimal amount")
+                amount = float(raw_amount)
                 eff = parse_date(r["Effective Date"])
-                if (not math.isfinite(amount) or amount <= 0 or eff > as_of
-                        or unit not in _DENOM_FOR_PRICING_UNIT):
-                    bad_price += 1
-                    continue
-            except (ValueError, TypeError, AttributeError):
+                if not math.isfinite(amount) or amount <= 0 or unit not in _DENOM_FOR_PRICING_UNIT:
+                    raise ValueError("Invalid amount or unit")
+            except (ValueError, TypeError, AttributeError) as exc:
+                if full_release:
+                    raise ValueError(f"Invalid NADAC quote at row {reader.line_num}") from exc
+                bad_price += 1
+                continue
+            if survey < as_of:
+                continue
+            # A valid scheduled rate may not yet be in force on the survey date.
+            if eff > survey:
                 bad_price += 1
                 continue
             prev = latest.get(ndc11)
@@ -280,7 +298,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 eff, ndc11, normalize_ndc9(ndc11), (r.get("NDC Description") or "").strip(),
                 amount, unit,
                 eff.date().isoformat(),
-                (r.get("Classification for Rate Setting") or "").strip().upper(),
+                label,
                 1 if (r.get("OTC") or "").strip().upper() == "Y" else 0,
                 (r.get("Explanation Code") or "").strip(), gen_price,
             )
@@ -368,12 +386,12 @@ def join_stats(conn: sqlite3.Connection) -> list[tuple]:
     return out
 
 
-def build(db_path: Path | None = None, path: Path | None = None) -> list[tuple]:
+def build(db_path: Path | None = None, path: Path | None = None, *, full_release=False) -> list[tuple]:
     """Load NADAC into the existing substitutability database."""
     db_path = db_path or (CACHE / "substitutability.sqlite")
     with closing(sqlite3.connect(str(db_path))) as conn, conn:
         print("  loading NADAC (1M+ rows, ~20s) ...", flush=True)
-        stats = load(conn, path)
+        stats = load(conn, path, full_release=full_release)
         print("  measuring the NDC join ...", flush=True)
         stats += join_stats(conn)
         conn.execute("DELETE FROM build_stat WHERE section IN ('nadac', 'nadac_join')")

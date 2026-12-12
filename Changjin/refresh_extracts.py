@@ -135,7 +135,7 @@ def _prepare(root, stage, offline):
                 closing(sqlite3.connect(db)) as new:
             old.backup(new)
     build_db.Builder(db, source_dir=root, full_release=True).run()
-    nadac.build(db, root / "nadac/nadac_current.csv")
+    nadac.build(db, root / "nadac/nadac_current.csv", full_release=True)
     struct = structures.build(force=True, db_path=db, out=stage / "structures.pkl")
     inputs = {k: struct["ingredients"][k] for k in sorted(struct["fps"])}
     if offline:

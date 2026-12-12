@@ -73,8 +73,8 @@ def release_dirs(tmp_path, monkeypatch):
                      "packaging": [], "openfda": {"rxcui": ["123"]}}],
     }))
     (source / "nadac/nadac_current.csv").write_text(
-        "NDC,NADAC Per Unit,Effective Date,As of Date,Pricing Unit\n"
-        f"12345000101,4,{survey},{survey},EA\n")
+        "NDC,NADAC Per Unit,Effective Date,As of Date,Classification for Rate Setting,Pricing Unit\n"
+        f"12345000101,4,{survey},{survey},B,EA\n")
     structures.CHEMBL_CSV.write_text("molecule_synonyms,canonical_smiles\nONE,CCO\nTWO,CCC\n")
     replies = {"version.json": {"version": f"{day:%d-%b-%Y}"},
                "rxclass/class/byId.json?classId=A01AA": {}}
@@ -386,6 +386,28 @@ def test_full_release_requires_the_purple_book_product_fields(release_dirs, colu
     path = source / "purplebook/purplebook.csv"
     path.write_text(path.read_text().replace(column, "Changed"))
     with pytest.raises(ValueError, match="Purple Book.*columns"):
+        release.refresh(source)
+    assert not any(data.iterdir())
+    assert not (cache / "substitutability.sqlite").exists()
+
+@pytest.mark.parametrize("problem", ["missing flag", "unknown flag", "shifted row", "bad decimal", "mixed invalid"])
+def test_release_rejects_unverifiable_nadac_members_even_if_one_package_is_valid(release_dirs, problem):
+    source, cache, data = release_dirs
+    survey = source / "nadac/nadac_current.csv"
+    header, valid = survey.read_text().splitlines()
+    row = valid.replace("12345000101", "12345000102")
+    if problem == "missing flag":
+        header = header.replace("Classification for Rate Setting", "Unknown field")
+    elif problem == "unknown flag":
+        row = row.replace(",B,", ",Unknown,")
+    elif problem == "shifted row":
+        row += ",unexpected"
+    elif problem == "bad decimal":
+        row = row.replace(",4,", ",4_0,")
+    else:
+        row = row.replace(",EA", ",UNKNOWN")
+    survey.write_text("\n".join([header, valid, row]) + "\n")
+    with pytest.raises(ValueError, match="NADAC"):
         release.refresh(source)
     assert not any(data.iterdir())
     assert not (cache / "substitutability.sqlite").exists()
