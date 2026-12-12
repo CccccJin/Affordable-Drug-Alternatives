@@ -6,6 +6,7 @@ import type { RootState } from '../../store/store';
 import { createAppTheme } from '../../styles/theme';
 import { Header } from './Header';
 import { Footer } from './Footer';
+import { LoadBoundary } from '../common/LoadBoundary';
 
 interface MainLayoutProps {
   children: React.ReactNode;
@@ -100,7 +101,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
             py: isLanding ? 0 : { xs: 2, md: 4 },
           }}
         >
-          {children}
+          <LoadBoundary key={location.pathname}>{children}</LoadBoundary>
         </Container>
 
         <Footer />

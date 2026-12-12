@@ -18,6 +18,7 @@ import ClearIcon from '@mui/icons-material/Clear';
 import { addToHistory } from '../../hooks/useSearchHistory';
 import { setFilters, setQuery, setSearchType } from '../../store/slices/searchSlice';
 import { DescriptorStatus } from '../common/DescriptorStatus';
+import { LoadBoundary, SectionUnavailable } from '../common/LoadBoundary';
 import { ResultsList } from './ResultsList';
 import { SimilarityCaveat } from './SimilarityCaveat';
 import { CompoundDetails } from './CompoundDetails';
@@ -331,7 +332,13 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
             }
           >
             {visibleResults?.count ? (
-              <AnalyticsDashboard compounds={visibleResults.results} />
+              <LoadBoundary fallback={
+                <SectionUnavailable>
+                  Analytics could not load. The Compounds tab still has your filtered results.
+                </SectionUnavailable>
+              }>
+                <AnalyticsDashboard compounds={visibleResults.results} />
+              </LoadBoundary>
             ) : (
               <Alert severity="info">
                 No matches in these results. Clear a filter to view analytics.

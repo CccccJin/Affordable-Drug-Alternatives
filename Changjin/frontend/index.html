@@ -4,21 +4,38 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- Two claims corrected here. The search is not AI-powered: it is an
-         ECFP4/Tanimoto computation in the browser, and the ChemBERTa path is
-         backend-only and undeployed. And "discover affordable drug
-         alternatives" describes a consumer price tool rather than what this
-         is. -->
     <meta
       name="description"
-      content="ChemSearch — structural similarity search over named ChEMBL compounds, alongside FDA therapeutic-equivalence ratings and published CMS acquisition costs. Reference information, not medical advice."
+      content="Check FDA drug records, compare CMS pharmacy acquisition costs by package, and explore structural similarity in ChEMBL. This is not medical advice."
     />
     <meta name="theme-color" content="#f7f7f5" />
-    <title>ChemSearch — Chemical Similarity &amp; FDA Substitutability</title>
+    <title>ChemSearch — FDA product lookup and structural similarity</title>
     <meta name="referrer" content="no-referrer" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <noscript>
+        <main>
+          <h1>ChemSearch needs JavaScript</h1>
+          <p>Enable JavaScript to run the searches in your browser, then reload this page.</p>
+        </main>
+      </noscript>
+      <main id="startup-help" hidden style="max-width: 32rem; padding: 2rem; margin: 8vh auto; font: 1rem/1.5 system-ui, sans-serif">
+        <h1 style="font-size: 1.6rem">ChemSearch is taking longer than expected</h1>
+        <p>Check your connection and try again. Reloading keeps your current link.</p>
+        <button type="button" style="font: inherit; padding: .7em 1.2em; cursor: pointer">Reload page</button>
+      </main>
+    </div>
+    <script>
+      // React replaces this markup on its first render. Leave a way back if
+      // a cached HTML document still points to a retired entry script.
+      window.setTimeout(() => {
+        const help = document.getElementById('startup-help')
+        if (!help) return
+        help.querySelector('button').onclick = () => location.reload()
+        help.hidden = false
+      }, 4500)
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

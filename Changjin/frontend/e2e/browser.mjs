@@ -1606,3 +1606,78 @@ test('a full 200-product review with the most packages can be downloaded, compar
     assert.equal(await page.getByText('Unchanged', { exact: true }).count(), 200);
   }
 });
+
+test('a missing FDA page script offers a reload at the same link and leaves navigation available', async () => {
+  const route = '/alternatives?drug=Lipitor%2020%20mg';
+  await page.route(/\/assets\/CheaperAlternatives-[^/]+\.js(?:\?|$)/,
+    r => r.fulfill({ status: 503, body: 'unavailable' }), { times: 1 });
+  await go(route);
+  await byRole('heading', 'This page could not load').waitFor();
+  assert.equal(new URL(page.url()).hash, '#' + route);
+  await byRole('link', 'History').click();
+  await byRole('heading', 'Search history').waitFor();
+  await page.goBack();
+  await byRole('heading', 'This page could not load').waitFor();
+  await byRole('button', 'Reload page').click();
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+  assert.equal(new URL(page.url()).hash, '#' + route);
+  await noOverflow();
+});
+
+test('a missing analytics script leaves the filtered compound list and downloads usable', async () => {
+  await page.route(/\/assets\/AnalyticsDashboard-[^/]+\.js(?:\?|$)/,
+    r => r.fulfill({ status: 503, body: 'unavailable' }));
+  await go('/results?query=Aspirin&type=name');
+  await visible('CHEMBL25');
+  await byRole('textbox', /Filter these results/).fill('CHEMBL25');
+  await byRole('tab', 'Compounds (1)').waitFor();
+  await byRole('tab', 'Analytics').click();
+  await visible(/Analytics could not load/);
+  await byRole('tab', 'Compounds (1)').click();
+  await visible('CHEMBL25');
+  assert.equal(await byRole('textbox', /Filter these results/).inputValue(), 'CHEMBL25');
+  await byRole('button', 'Export').first().click();
+  await byRole('radio', /JSON/).check();
+  const data = await download('Export 1 compound');
+  assert.deepEqual(data.compounds.map(row => row.chembl_id), ['CHEMBL25']);
+  await noOverflow();
+});
+
+test('a missing embedded structure search does not replace the FDA form on the home page', async () => {
+  await page.route(/\/assets\/SearchForm-[^/]+\.js(?:\?|$)/,
+    r => r.fulfill({ status: 503, body: 'unavailable' }));
+  await go('/');
+  await byRole('search', 'FDA products').waitFor();
+  await page.locator('footer').scrollIntoViewIfNeeded();
+  await visible(/Structure search could not load/);
+  const field = byRole('search', 'FDA products').getByRole('combobox');
+  await field.fill('Lipitor 20 mg');
+  await field.press('Enter');
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+});
+
+test('an unavailable sample drawing cannot disable the five introduction chapters', async () => {
+  await page.route(/\/assets\/MoleculeViewer-[^/]+\.js(?:\?|$)/,
+    r => r.fulfill({ status: 503, body: 'unavailable' }));
+  await go('/');
+  const chapters = byRole('navigation', 'Introduction chapters');
+  await chapters.getByRole('button').nth(1).click();
+  await visible('Drawing unavailable');
+  await chapters.getByRole('button').first().click();
+  await byRole('search', 'FDA products').waitFor();
+  await noOverflow();
+});
+
+test('if the entry script fails the static document provides a way to reload the exact link', async () => {
+  await page.setViewportSize({ width: 320, height: 560 });
+  await page.route(/\/assets\/index-[^/]+\.js(?:\?|$)/,
+    r => r.fulfill({ status: 503, body: 'unavailable' }), { times: 1 });
+  const route = '/alternatives?drug=Semglee';
+  await go(route);
+  await byRole('heading', 'ChemSearch is taking longer than expected').waitFor();
+  await noOverflow();
+  await byRole('button', 'Reload page').click();
+  await visible(/biologic family for Semglee/i);
+  assert.equal(new URL(page.url()).hash, '#' + route);
+  assert.equal(await byRole('button', 'Reload page').count(), 0);
+});

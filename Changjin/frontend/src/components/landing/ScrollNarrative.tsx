@@ -3,6 +3,7 @@ import { useMediaQuery } from '@mui/material';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { DrugSearch } from './DrugSearch';
+import { LoadBoundary } from '../common/LoadBoundary';
 import './narrative.css';
 
 const Molecule = lazy(() =>
@@ -222,12 +223,14 @@ export function ScrollNarrative() {
                   {index === 1 && active === 1 && (
                     <div className="pill-structure">
                       <Suspense fallback={<span>Drawing structure...</span>}>
-                        <Molecule
-                          smiles="CC(=O)OC1=CC=CC=C1C(=O)O"
-                          width={180}
-                          height={95}
-                          label="Aspirin"
-                        />
+                        <LoadBoundary fallback={<span role="status">Drawing unavailable</span>}>
+                          <Molecule
+                            smiles="CC(=O)OC1=CC=CC=C1C(=O)O"
+                            width={180}
+                            height={95}
+                            label="Aspirin"
+                          />
+                        </LoadBoundary>
                       </Suspense>
                       <span>
                         ASPIRIN

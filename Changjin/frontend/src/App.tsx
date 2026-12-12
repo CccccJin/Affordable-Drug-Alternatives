@@ -7,6 +7,7 @@ import { QueryProvider } from './services/api/queryClient';
 import { MainLayout } from './components/layout/MainLayout';
 import { ScrollNarrative } from './components/landing/ScrollNarrative';
 import { WhenVisible } from './components/common/WhenVisible';
+import { LoadBoundary, SectionUnavailable } from './components/common/LoadBoundary';
 
 const SearchForm = lazy(() =>
   import('./components/search/SearchForm').then(m => ({ default: m.SearchForm })));
@@ -37,9 +38,13 @@ function App() {
                 <Route path="/" element={<>
                   <ScrollNarrative />
                   <WhenVisible minHeight={640} rootMargin="800px">
-                    <Suspense fallback={<RouteFallback />}>
-                      <SearchForm embedded />
-                    </Suspense>
+                    <LoadBoundary fallback={
+                      <SectionUnavailable>Structure search could not load. FDA lookup is still available.</SectionUnavailable>
+                    }>
+                      <Suspense fallback={<RouteFallback />}>
+                        <SearchForm embedded />
+                      </Suspense>
+                    </LoadBoundary>
                   </WhenVisible>
                 </>} />
                 <Route path="/search" element={<SearchForm />} />
