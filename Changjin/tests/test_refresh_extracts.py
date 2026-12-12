@@ -67,6 +67,54 @@ def release_dirs(tmp_path, monkeypatch):
     return source, cache, data
 
 
+def test_release_keeps_the_annotated_fda_field_bound_to_the_right_product(release_dirs):
+    source, cache, data = release_dirs
+    products = source / "orangebook/products.txt"
+    raw = ("1MG **Federal Register determination that product was not discontinued or "
+           "withdrawn for safety or effectiveness reasons**")
+    products.write_text(products.read_text().replace("1MG~N~", raw + "~N~"))
+    archive_path = source / "orangebook/EOBZIP.zip"
+    with zipfile.ZipFile(archive_path) as archive:
+        info = archive.getinfo("products.txt")
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(info, products.read_bytes())
+
+    release.refresh(source)
+    groups = json.loads((data / "substitutability.json").read_bytes())["groups"]
+    assert len(groups) == 1 and groups[0]["s"] == "1MG"
+    first, second = sorted(groups[0]["mem"], key=lambda m: m["a"], reverse=True)
+    assert (first["a"], first["source_strength"]) == ("NDA123456", raw)
+    with closing(sqlite3.connect(cache / "substitutability.sqlite")) as db:
+        db.row_factory = sqlite3.Row
+        assert not release.audit_ob(groups, db)
+        first["source_strength"] = "2MG" + raw[3:]
+        assert release.audit_ob(groups)
+        first.pop("source_strength")
+        second["source_strength"] = raw
+        assert release.audit_ob(groups, db)
+
+
+def test_coverage_counts_distinct_products_and_te_codes_against_the_right_denominators(release_dirs, tmp_path):
+    from subst_data.coverage import main
+
+    source, cache, _ = release_dirs
+    products = source / "orangebook/products.txt"
+    note = (" **Federal Register determination that product was not discontinued or "
+            "withdrawn for safety or effectiveness reasons**")
+    products.write_text(products.read_text().replace("1MG~N~", "1MG" + note + "~N~")
+                        .replace("~AB~", "~AB1,AB2~", 1).replace("~AB~", "~AB1~", 1)
+                        .replace("~AB~", "~BX~"))
+    db = cache / "report.sqlite"
+    build_db.Builder(db, source_dir=source).run()
+    report = main(tmp_path / "report.md", db).read_text()
+    assert "| Products in groups with multiple applications | 2 |" in report
+    assert "| Distinct products carrying a TE code | 3 |" in report
+    assert "| Individual code assignments | 4 |" in report
+    assert "| `BX` | 1 | `B1` |" in report
+    assert "`U5`" in report and "`U4`" in report
+    assert "grade **" not in report
+
+
 def test_refresh_restores_the_whole_previous_release_after_a_late_write_failure(release_dirs, monkeypatch):
     source, cache, data = release_dirs
     (cache / "orangebook").mkdir()

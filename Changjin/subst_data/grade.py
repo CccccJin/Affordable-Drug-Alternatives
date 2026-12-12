@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from fractions import Fraction
 from string import Formatter
 from dataclasses import dataclass, field, asdict
@@ -131,13 +132,12 @@ RULE_CATALOGUE = _catalogue(
          "product", _ACTION["A"],
          "FDA has designated the follow-on biologic interchangeable with its "
          "reference product."),
-    Rule("B1", "B", "Orange Book non-equivalence rating {codes}", _ACTION["B"],
-         "FDA has rated the pair, and the rating says they are not "
-         "therapeutically equivalent."),
+    Rule("B1", "B", "Orange Book rating {codes} does not establish therapeutic equivalence", _ACTION["B"],
+         "At least one product carries an FDA B code. For BX, the available data "
+         "are insufficient to determine therapeutic equivalence."),
     Rule("B2", "B",
-         "same ingredient and dosage form, but at least one product carries "
-         "no TE rating", _ACTION["B"],
-         "No FDA equivalence finding exists for one side of the pair."),
+         "same ingredient and dosage form, but a usable TE rating is missing", _ACTION["B"],
+         "The records lack a usable FDA rating for at least one product."),
     Rule("B3", "B",
          "same ingredient and dosage form, but different TE subgroups "
          "(different reference-listed drugs)", _ACTION["B"],
@@ -209,6 +209,11 @@ RULE_CATALOGUE = _catalogue(
          "ATC information without a verified product or ingredient relationship",
          "Check the complete active ingredient list and the FDA product identifiers.",
          "The available classification cannot establish the identity of both products."),
+    Rule("U5", "U",
+         "Orange Book product selection required",
+         "Check both FDA application and product numbers with a pharmacist or prescriber.",
+         "The RxCUIs reach several product pairs with different findings or presentations. "
+         "A finding for one pair cannot be applied to the entire query."),
 )
 
 _STRENGTH_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*(MG|MCG|UG|NG|GM|G|%|UNIT|UNITS|IU|MEQ|ML)\b")
@@ -464,6 +469,58 @@ def equivalent_codes(cell: str | None, *, ab_only: bool = False) -> set[str]:
             if _is_equivalent_code(c) and (not ab_only or c.startswith("AB"))}
 
 
+_FEDERAL_REGISTER_NOTE = (
+    " **Federal Register determination that product was not discontinued or "
+    "withdrawn for safety or effectiveness reasons**"
+)
+
+
+def orange_strength(value: str | None) -> str:
+    """Separate the exact administrative suffix documented in FDA's Orange Book preface.
+
+    Preserve all other annotations, including levothyroxine's special situations
+    reference. Marketing status and TE membership are checked separately.
+    """
+    return (value or "").removesuffix(_FEDERAL_REGISTER_NOTE)
+
+
+def _ob_presentation(row) -> tuple:
+    return row["ingredient"], row["dosage_form"], row["route"], orange_strength(row["strength"])
+
+
+@dataclass(frozen=True)
+class _OrangeFinding:
+    rule: str
+    field: str
+    value: str
+    note: str
+    codes: tuple[str, ...] = ()
+
+
+def _orange_finding(left, right) -> _OrangeFinding:
+    """Read two TE fields only after matching the marketed presentations."""
+    ta, tb = te_subgroups(left["te_code"]), te_subgroups(right["te_code"])
+    shared = {code for code in ta & tb if _is_equivalent_code(code)}
+    if shared:
+        ab = {code for code in shared if code.startswith("AB")}
+        codes = tuple(sorted(ab or shared))
+        return _OrangeFinding(
+            "A1" if ab else "A2", "TE_Code intersection", ", ".join(codes),
+            "The two products share the same AB subgroup." if ab else
+            "The two products share an FDA equivalence code for this formulation.", codes)
+    if ta and tb and all(_is_equivalent_code(code) for code in ta | tb):
+        return _OrangeFinding(
+            "B3", "TE_Code intersection", f"empty ({sorted(ta)} vs {sorted(tb)})",
+            "Different TE subgroups do not establish equivalence to each other.")
+    bcodes = tuple(sorted(code for code in ta | tb if code.startswith("B")))
+    if bcodes:
+        reasons = [f"{code} · {TE_B_MEANING.get(code, 'no verified equivalence')}" for code in bcodes]
+        return _OrangeFinding("B1", "TE_Code", ", ".join(bcodes), ". ".join(reasons), bcodes)
+    return _OrangeFinding(
+        "B2", "TE_Code", f"{left['te_code'] or '(none)'} / {right['te_code'] or '(none)'}",
+        "At least one product lacks a usable therapeutic equivalence rating.")
+
+
 @dataclass
 class Side:
     """Everything known about one input RXCUI, resolved across all sources."""
@@ -678,7 +735,7 @@ class Adjudicator:
 
         ph = ",".join("?" * len(appl_nos))
         side.ob_rows = self.conn.execute(
-            f"SELECT * FROM ob_product WHERE appl_no IN ({ph})", tuple(appl_nos)
+            f"SELECT * FROM ob_product WHERE appl_no IN ({ph}) ORDER BY appl_no,product_no", tuple(appl_nos)
         ).fetchall()
         side.pb_rows = self.conn.execute(
             f"SELECT * FROM pb_product WHERE appl_no IN ({ph})", tuple(appl_nos)
@@ -780,24 +837,27 @@ class Adjudicator:
         volumes = {_fill_volume(s.concept.name) for s in (a, b)} - {None}
         if len(volumes) > 1:
             return None
-        best = None            # (rank, rule, fmt, evidence, caveats, confidence, details)
+        # A concept can span multiple TE subgroups. Keep a deterministic
+        # example of each finding instead of promoting the most positive one.
+        counts, pairs = Counter(), Counter()
+        examples = {}
         for ra in a.ob_rows:
             for rb in b.ob_rows:
                 if ra["appl_no"] == rb["appl_no"] and ra["product_no"] == rb["product_no"]:
                     continue
                 if ra["ingredient_key"] != rb["ingredient_key"]:
                     continue
-                if ra["dosage_form"] != rb["dosage_form"] or ra["route"] != rb["route"]:
-                    continue
-
                 # Keep full component order, dose denominator and release context.
+                presentation = _ob_presentation(ra)
                 if (ra["mkt_type"] != "RX" or rb["mkt_type"] != "RX"
-                        or not ra["strength"] or ra["strength"] != rb["strength"]
-                        or ra["ingredient"] != rb["ingredient"]):
+                        or not presentation[3] or presentation != _ob_presentation(rb)):
                     continue
-                caveats = []
-                confidence = "high"
-                ta, tb = te_subgroups(ra["te_code"]), te_subgroups(rb["te_code"])
+                finding = _orange_finding(ra, rb)
+                key = (finding.rule, presentation)
+                counts[finding.rule] += 1
+                pairs[key] += 1
+                if key in examples:
+                    continue
                 base_ev = [
                     self._ob_ev(ra, "Ingredient", ra["ingredient"]),
                     self._ob_ev(ra, "DF;Route", ra["df_route"]),
@@ -816,105 +876,77 @@ class Adjudicator:
                     "b_appl_no": rb["appl_no"], "b_product_no": rb["product_no"],
                     "b_te_code": rb["te_code"], "b_trade_name": rb["trade_name"],
                     "ingredient": ra["ingredient"], "df_route": ra["df_route"],
+                    "strength": orange_strength(ra["strength"]),
                 }
 
-                shared = ta & tb
-                shared_ab = {c for c in shared if c.startswith("AB") and _is_equivalent_code(c)}
-                shared_other = {c for c in shared if _is_equivalent_code(c) and c not in shared_ab}
+                base_ev.append(Evidence(
+                    "FDA Orange Book", "products.txt",
+                    f"{ra['appl_no']}/{ra['product_no']} vs {rb['appl_no']}/{rb['product_no']}",
+                    finding.field, finding.value, finding.note))
+                examples[key] = (finding, details, base_ev)
 
-                if shared_ab:
-                    cand = (0, "A1", {"codes": sorted(shared_ab)},
-                            base_ev + [Evidence(
-                                "FDA Orange Book", "products.txt",
-                                f"{ra['appl_no']}/{ra['product_no']} vs {rb['appl_no']}/{rb['product_no']}",
-                                "TE_Code intersection", ", ".join(sorted(shared_ab)),
-                                "both products carry the same AB subgroup -> same RLD, "
-                                "FDA-rated therapeutically equivalent")],
-                            caveats, confidence, details)
-                elif shared_other:
-                    cand = (1, "A2", {"codes": sorted(shared_other)},
-                            base_ev + [Evidence(
-                                "FDA Orange Book", "products.txt",
-                                f"{ra['appl_no']}/{ra['product_no']} vs {rb['appl_no']}/{rb['product_no']}",
-                                "TE_Code intersection", ", ".join(sorted(shared_other)),
-                                "A-series code other than AB (AA/AN/AO/AP/AT): FDA still "
-                                "rates these therapeutically equivalent")],
-                            caveats, confidence, details)
-                elif (ta and tb and all(_is_equivalent_code(c) for c in ta | tb)):
-                    codes = f"{sorted(ta)} vs {sorted(tb)}"
-                    cand = (2, "B3", None,
-                            base_ev + [Evidence(
-                                "FDA Orange Book", "products.txt",
-                                f"{ra['appl_no']}/{ra['product_no']} vs {rb['appl_no']}/{rb['product_no']}",
-                                "TE_Code intersection", f"empty ({codes})",
-                                "AB1/AB2/AB3 partition products by reference-listed drug; "
-                                "codes from different subgroups are NOT interchangeable")],
-                            caveats, confidence, details)
-                else:
-                    bcodes = {c for c in ta | tb if c.startswith("B")}
-                    if bcodes:
-                        why = "; ".join(
-                            f"{c}: {TE_B_MEANING.get(c, 'not therapeutically equivalent')}"
-                            for c in sorted(bcodes))
-                        cand = (3, "B1", {"codes": sorted(bcodes)},
-                                base_ev + [Evidence(
-                                    "FDA Orange Book", "products.txt",
-                                    f"{ra['appl_no']}/{ra['product_no']} vs {rb['appl_no']}/{rb['product_no']}",
-                                    "TE_Code", ", ".join(sorted(bcodes)), why)],
-                                caveats, confidence, details)
-                    else:
-                        cand = (4, "B2", None,
-                                base_ev + [Evidence(
-                                    "FDA Orange Book", "products.txt",
-                                    f"{ra['appl_no']}/{ra['product_no']} vs {rb['appl_no']}/{rb['product_no']}",
-                                    "TE_Code", f"{ra['te_code'] or '(none)'} / {rb['te_code'] or '(none)'}",
-                                    "FDA assigns TE codes only to multi-source products; an "
-                                    "unrated product has no equivalence determination")],
-                                caveats + [self._unrated_caveat(ra, rb)], confidence, details)
-
-                if best is None or cand[0] < best[0]:
-                    best = cand
-
-        if best is None:
+        if not examples:
             return None
-        _, rule, fmt, evidence, caveats, confidence, details = best
-        extra = list(evidence)
-        if RULE_CATALOGUE[rule].grade == "B":
-            extra += self._blocking_context(a, b)
-        return verdict(rule, extra=extra, caveats=caveats, fmt=fmt,
-                       confidence=confidence, details=details)
+        # A fixed fill on one side cannot choose among several on the other.
+        matched = {presentation for _, presentation in examples}
+        unmatched = {}
+        for side in (a, b):
+            for row in side.ob_rows:
+                presentation = _ob_presentation(row)
+                if row["mkt_type"] == "RX" and presentation not in matched:
+                    unmatched.setdefault((side.rxcui, presentation), row)
+        if len(examples) > 1 or unmatched:
+            findings, extra, notes = [], [], []
+            for key, (finding, row, evidence) in examples.items():
+                findings.append({"rule": finding.rule, "pairs": pairs[key], **row})
+                extra.extend(evidence)
+                notes.append(
+                    f"{finding.rule} · {pairs[key]} candidate {'pair' if pairs[key] == 1 else 'pairs'}, including "
+                    f"{row['a_appl_no']}/{row['a_product_no']} and "
+                    f"{row['b_appl_no']}/{row['b_product_no']} · {row['strength']}")
+            alternatives = []
+            for (cui, _), row in unmatched.items():
+                product = f"{row['appl_no']}/{row['product_no']}"
+                alternatives.append({"rxcui": cui, "product": product, "strength": row["strength"],
+                                     "ingredient": row["ingredient"], "df_route": row["df_route"]})
+                notes.append(f"RXCUI {cui} also reaches {product} · {row['strength']} · {row['df_route']}")
+                for field, key in (("Ingredient", "ingredient"), ("DF;Route", "df_route"), ("Strength", "strength")):
+                    extra.append(self._ob_ev(row, field, row[key]))
+            return verdict("U5", extra=extra, caveats=notes, details={
+                "candidate_rules": dict(sorted(counts.items())), "product_findings": findings,
+                "unmatched_presentations": alternatives,
+            })
+        finding, details, evidence = next(iter(examples.values()))
+        if RULE_CATALOGUE[finding.rule].grade == "B":
+            evidence += self._product_listings(details)
+        caveats = ["At least one product lacks a usable TE rating."] if finding.rule == "B2" else []
+        fmt = {"codes": list(finding.codes)} if finding.codes else None
+        return verdict(finding.rule, extra=evidence, caveats=caveats, fmt=fmt, details=details)
 
-    @staticmethod
-    def _unrated_caveat(ra, rb) -> str:
-        disc = [r["appl_no"] for r in (ra, rb) if r["mkt_type"] == "DISCN"]
-        if disc:
-            return (f"{', '.join(disc)} is marked DISCN (discontinued) in the Orange Book; "
-                    "FDA does not assign TE codes to discontinued products.")
-        return ("At least one product is unrated. This is expected for a single-source "
-                "product with no approved generic, and is not a data-quality defect.")
-
-    def _blocking_context(self, a: Side, b: Side) -> list[Evidence]:
-        """Explain *why* no equivalent generic exists, from patent/exclusivity."""
-        out: list[Evidence] = []
-        appl_nos = {r["appl_no"] for r in (a.ob_rows + b.ob_rows) if r["appl_type"] == "N"}
-        for appl in sorted(appl_nos)[:3]:
+    def _product_listings(self, details: dict) -> list[Evidence]:
+        """Cite only the two selected products. These fields cannot explain the TE finding."""
+        out = []
+        for side in ("a", "b"):
+            appl, number = details[side + "_appl_no"], details[side + "_product_no"]
+            if not appl.startswith("NDA"):
+                continue
+            product = f"{appl}/{number}"
             for row in self.conn.execute(
                 "SELECT exclusivity_code, exclusivity_date FROM ob_exclusivity "
-                "WHERE appl_no = ? ORDER BY exclusivity_date DESC LIMIT 2", (appl,)):
+                "WHERE appl_no=? AND product_no=? ORDER BY exclusivity_code, exclusivity_date",
+                (appl, number)):
                 out.append(Evidence(
-                    "FDA Orange Book", "exclusivity.txt", appl,
-                    "Exclusivity_Code/Date",
-                    f"{row['exclusivity_code']} until {row['exclusivity_date']}",
-                    "marketing exclusivity may be why no equivalent generic is listed"))
+                    "FDA Orange Book", "exclusivity.txt", product, "Exclusivity_Code/Date",
+                    f"{row['exclusivity_code']} · {row['exclusivity_date']}",
+                    "Listed exclusivity and date. Current legal effect was not assessed."))
             for row in self.conn.execute(
-                "SELECT patent_no, expire_date FROM ob_patent "
-                "WHERE appl_no = ? AND (delist_flag IS NULL OR delist_flag = '') "
-                "ORDER BY expire_date DESC LIMIT 2", (appl,)):
+                "SELECT DISTINCT patent_no, expire_date FROM ob_patent "
+                "WHERE appl_no=? AND product_no=? AND (delist_flag IS NULL OR delist_flag='') "
+                "ORDER BY patent_no, expire_date", (appl, number)):
                 out.append(Evidence(
-                    "FDA Orange Book", "patent.txt", appl,
-                    "Patent_No/Expire_Date",
-                    f"{row['patent_no']} expires {row['expire_date']}",
-                    "listed patent may block generic entry"))
+                    "FDA Orange Book", "patent.txt", product, "Patent_No/Expire_Date",
+                    f"{row['patent_no']} · {row['expire_date']}",
+                    "Listed patent and expiry date. Current legal effect was not assessed."))
         return out
 
     @staticmethod
@@ -944,24 +976,24 @@ class Adjudicator:
         if not side.ob_rows:
             return side, []
 
-        anchors = [r for r in side.ob_rows if r["mkt_type"] == "RX"
-                   and equivalent_codes(r["te_code"])]
-        if len({(r["ingredient"], r["dosage_form"], r["route"], r["strength"])
-                for r in anchors}) != 1:
+        anchors = [r for r in side.ob_rows if r["mkt_type"] == "RX"]
+        if len({_ob_presentation(r) for r in anchors}) != 1:
             return side, []
-        members: dict[tuple[str, str], sqlite3.Row] = {}
-        for qr in anchors:
-            query_te = equivalent_codes(qr["te_code"])
-            rows = self.conn.execute(
-                "SELECT * FROM ob_product WHERE ingredient_key=? AND ingredient=? "
-                "AND dosage_form=? AND route=? AND strength=? AND mkt_type='RX'",
-                (qr["ingredient_key"], qr["ingredient"], qr["dosage_form"],
-                 qr["route"], qr["strength"]),
-            )
-            for r in rows:
-                if query_te & equivalent_codes(r["te_code"]):
-                    members[(r["appl_no"], r["product_no"])] = r
-        return side, list(members.values())
+        # Only a code supported by every potential query product can anchor
+        # a comparison without the user specifying an FDA product number.
+        common = set.intersection(*(equivalent_codes(r["te_code"]) for r in anchors))
+        if not common:
+            return side, []
+        qr = anchors[0]
+        rows = self.conn.execute(
+            "SELECT * FROM ob_product WHERE ingredient_key=? AND ingredient=? "
+            "AND dosage_form=? AND route=? AND mkt_type='RX' "
+            "ORDER BY appl_no,product_no",
+            (qr["ingredient_key"], qr["ingredient"], qr["dosage_form"], qr["route"]),
+        )
+        strength = orange_strength(qr["strength"])
+        return side, [r for r in rows if orange_strength(r["strength"]) == strength
+                      and common & equivalent_codes(r["te_code"])]
 
     # -- Purple Book branch ------------------------------------------------
     def _judge_biologic(self, a: Side, b: Side, verdict):

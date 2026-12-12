@@ -23,6 +23,7 @@ import type {
 // --- wire format -----------------------------------------------------------
 // Short keys are an payload optimisation and must not leak past this module.
 interface WireMember {
+  source_strength?: string;
   other_packages?: WirePackage[];
   a: string; t: string; m: string; te: string;
   no?: string; ndc?: string | null; date?: string | null;
@@ -56,6 +57,7 @@ const expandMember = (m: WireMember): PricedMember => ({
   tradeName: m.t,
   applicant: m.m,
   teCode: m.te,
+  ...(m.source_strength && { sourceStrength: m.source_strength }),
   isBrand: m.b === 1,
   acquisitionCost: m.p,
   pricingUnit: m.u,

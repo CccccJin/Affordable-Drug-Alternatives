@@ -24,10 +24,11 @@ Use the full rule ID when displaying a result.
 * U0 means the identifier did not resolve. U1 marks a missing ATC mapping.
   U2 marks an absent FDA and ATC mapping. U3 preserves a license finding when
   specific presentations cannot be matched. U4 marks insufficient product or
-  ingredient identity despite classification information.
+  ingredient identity despite classification information. U5 requests the
+  specific FDA products when candidate presentations or findings differ.
 
 Consult a pharmacist or prescriber about an individual prescription and local
-rules. See the rationale in docs/adr/0002, 0003 and 0004.
+rules. See the rationale in docs/adr/0002 through 0005.
 
 Data sources
 ------------

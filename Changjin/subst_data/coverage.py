@@ -12,19 +12,19 @@ from __future__ import annotations
 
 import argparse
 import collections
-import random
 import sqlite3
 import sys
-from datetime import date
+from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
     from .nadac import NADAC_DISCLAIMER
-    from .grade import DB_PATH, TE_EQUIVALENT_PREFIXES, te_subgroups
+    from .grade import DB_PATH, equivalent_codes, orange_strength, te_subgroups
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from subst_data.nadac import NADAC_DISCLAIMER
-    from subst_data.grade import DB_PATH, TE_EQUIVALENT_PREFIXES, te_subgroups
+    from subst_data.grade import DB_PATH, equivalent_codes, orange_strength, te_subgroups
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "COVERAGE_REPORT.md"
 
@@ -56,13 +56,13 @@ class Report:
 
     # -- sections ----------------------------------------------------------
     def header(self):
-        self.w("# Drug Substitutability — Data Coverage Report")
+        self.w("# Regulatory Substitutability · Data coverage")
         self.w()
-        self.w(f"Generated {date.today().isoformat()} by `python substitutability.py coverage`.")
+        self.w(f"Generated {datetime.now(timezone.utc).date().isoformat()} by `python substitutability.py coverage`.")
         self.w()
-        self.w("This report states what the substitutability module can and cannot "
-               "adjudicate, and why. Percentages that look alarming in isolation are "
-               "decomposed against the denominator that actually matters.")
+        self.w("This report counts the underlying records and mappings before a product comparison. "
+               "The website publishes a narrower selection of groups. A link to an FDA application "
+               "alone cannot identify a dose, a package or a rule for a specific pair.")
         self.w()
 
     def sources(self):
@@ -73,12 +73,12 @@ class Report:
         self.w(f"| FDA Orange Book | `products.txt` | {self.stat('orange_book','products_loaded'):,} | "
                "marketed + discontinued drug products |")
         self.w(f"| FDA Orange Book | `patent.txt` | {self.stat('orange_book','ob_patent_rows'):,} | "
-               "listed patents, used to explain absent generics |")
+               "patent listings for specific products |")
         self.w(f"| FDA Orange Book | `exclusivity.txt` | {self.stat('orange_book','ob_exclusivity_rows'):,} | "
-               "marketing exclusivity periods |")
+               "exclusivity listings for specific products |")
         self.w(f"| openFDA NDC Directory | `drug-ndc-0001-of-0001.json` | "
                f"{self.stat('openfda_ndc','records_read'):,} | "
-               f"export {self.note('openfda_ndc','export_date')}; the RXCUI↔application bridge |")
+               f"export {self.note('openfda_ndc','export_date')} · links RxCUI to application number |")
         self.w(f"| FDA Purple Book | `purplebook.csv` | {self.stat('purple_book','products_loaded'):,} | "
                "licensed biologics |")
         self.w("| RxNorm | RxNav REST API | on demand | "
@@ -95,8 +95,8 @@ class Report:
     def mapping(self):
         self.w("## 2. Identifier mapping coverage (RXCUI ↔ Application Number ↔ NDC)")
         self.w()
-        self.w("The Orange Book carries **no NDC** and openFDA carries **no TE code**, so "
-               "every verdict has to cross this bridge:")
+        self.w("The NDC Directory can connect a concept to an application. "
+               "This diagram shows one source of candidate products.")
         self.w()
         self.w("```")
         self.w("RXCUI --(openFDA openfda.rxcui)--> NDC --(application_number)--> ANDA/NDA/BLA")
@@ -104,7 +104,6 @@ class Report:
         self.w("                                            Orange Book products.txt / Purple Book")
         self.w("```")
         self.w()
-        total_pairs = self.stat("mapping", "rxcui_ndc_pairs")
         rx_ndc = self.stat("mapping", "distinct_rxcui_with_ndc")
         self.w("### 2.1 Where RXCUIs land")
         self.w()
@@ -121,29 +120,23 @@ class Report:
             self.w(f"| {label} | {v:,} | {pct(v, rx_ndc)} | {self.note('mapping', metric)} |")
         self.w()
         fail = self.stat("mapping", "distinct_rxcui_unmappable")
-        self.w(f"**Mapping failure rate: {pct(fail, rx_ndc)}** ({fail:,} of {rx_ndc:,} RXCUIs).")
+        self.w(f"**{fail:,} of {rx_ndc:,} RXCUIs ({pct(fail, rx_ndc)})** lack an application link.")
         self.w()
         cats = self.conn.execute(
             "SELECT marketing_category, COUNT(DISTINCT nr.rxcui) n FROM ndc_product np "
             "JOIN ndc_rxcui nr ON nr.ndc9 = np.ndc9 WHERE np.appl_no IS NULL "
             "GROUP BY marketing_category ORDER BY n DESC LIMIT 8").fetchall()
         if cats:
-            self.w("Those failures are not random — they are product classes that have no "
-                   "FDA application by definition:")
+            self.w("The following categories have listings without an application number. "
+                   "A single RxCUI can appear in several categories and may also have a linked listing.")
             self.w()
             self.w("| Marketing category of the unmappable NDC | Distinct RXCUIs |")
             self.w("|---|---:|")
             for r in cats:
                 self.w(f"| {r['marketing_category'] or '(none)'} | {r['n']:,} |")
             self.w()
-            self.w("OTC monograph drugs, homeopathic and unapproved listings and bulk "
-                   "ingredients are outside the Orange Book by design, so no "
-                   "therapeutic-equivalence verdict is available for them. What the "
-                   "module answers instead depends on the other source: where WHO has "
-                   "classified the substance it still compares by class, returning "
-                   "**C** when the classes relate and **D** when they do not; where "
-                   "WHO has not, the pair is not adjudicated at all and the verdict "
-                   "is a grade **U** rule naming the missing source.")
+            self.w("A missing application link leaves FDA product identity unverified. "
+                   "Where available, ATC codes provide a separate classification comparison.")
             self.w()
 
         self.w("### 2.2 Where NDC records lose the join")
@@ -171,13 +164,13 @@ class Report:
         ob_linked = self.stat("mapping", "orange_book_applications_with_rxcui")
         ob_unlinked = self.stat("mapping", "orange_book_applications_without_rxcui")
         row = self.conn.execute("""
-            SELECT SUM(CASE WHEN n_active > 0 THEN 1 ELSE 0 END) AS active,
-                   SUM(CASE WHEN n_active = 0 THEN 1 ELSE 0 END) AS inactive FROM (
+            SELECT COUNT(CASE WHEN n_active > 0 THEN 1 END) AS active,
+                   COUNT(CASE WHEN n_active = 0 THEN 1 END) AS inactive FROM (
               SELECT appl_no, SUM(CASE WHEN mkt_type = 'RX' THEN 1 ELSE 0 END) n_active
               FROM ob_product
               WHERE appl_no NOT IN (SELECT appl_no FROM map_rxcui_appl WHERE in_orange_book = 1)
               GROUP BY appl_no)""").fetchone()
-        self.w(f"| Orange Book applications | Count | Share |")
+        self.w("| Orange Book applications | Count | Share |")
         self.w("|---|---:|---:|")
         self.w(f"| total distinct applications | {ob_total:,} | 100% |")
         self.w(f"| linked to at least one RXCUI | {ob_linked:,} | {pct(ob_linked, ob_total)} |")
@@ -187,136 +180,112 @@ class Report:
         self.w(f"| — of which do have a marketed product (**genuine gap**) | {row['active']:,} | "
                f"{pct(row['active'], ob_unlinked)} of unlinked |")
         self.w()
-        self.w(f"So the headline {pct(ob_unlinked, ob_total)} unlinked is mostly withdrawn "
-               f"products that no longer have an NDC listing. The genuine gap — applications "
-               f"with a marketed product but no RXCUI edge — is **{row['active']:,} "
-               f"applications, {pct(row['active'], ob_total)} of the Orange Book**.")
+        self.w(f"**{row['active']:,} applications ({pct(row['active'], ob_total)} of all "
+               "Orange Book applications)** have a marketed prescription product but no "
+               "RxCUI link in this mapping. No reason for a missing link is inferred.")
         self.w()
         pb_total = self.stat("mapping", "purple_book_applications")
         pb_linked = self.stat("mapping", "purple_book_applications_with_rxcui")
-        self.w(f"Purple Book: {pb_linked:,} of {pb_total:,} BLAs ({pct(pb_linked, pb_total)}) "
+        self.w(f"In the Purple Book, {pb_linked:,} of {pb_total:,} BLAs ({pct(pb_linked, pb_total)}) "
                "link to at least one RXCUI.")
         self.w()
 
     def te_coverage(self):
         self.w("## 3. Therapeutic-equivalence (TE) code coverage")
         self.w()
-        self.w("**This is the section the grading depends on.** A grade **A** verdict "
-               "requires an `AB*` code on both products; without a TE code the best "
-               "available answer is grade **B**.")
+        self.w("For matched prescription products, `A1` requires a shared AB code including "
+               "any numeric suffix. `A2` covers supported formulation-specific codes. "
+               "An absent rating can lead to `B2`. See the "
+               "[FDA Orange Book preface](https://www.fda.gov/drugs/development-approval-process-drugs/orange-book-preface).")
         self.w()
         rows = self.conn.execute(
             "SELECT mkt_type, appl_type, "
-            "SUM(CASE WHEN te_code <> '' THEN 1 ELSE 0 END) AS has_te, "
-            "SUM(CASE WHEN te_code =  '' THEN 1 ELSE 0 END) AS no_te "
+            "SUM(CASE WHEN COALESCE(te_code,'') <> '' THEN 1 ELSE 0 END) AS has_te, "
+            "SUM(CASE WHEN COALESCE(te_code,'') = '' THEN 1 ELSE 0 END) AS no_te "
             "FROM ob_product GROUP BY mkt_type, appl_type").fetchall()
         total = sum(r["has_te"] + r["no_te"] for r in rows)
         has = sum(r["has_te"] for r in rows)
-        self.w(f"Across all **{total:,}** Orange Book products: **{has:,} carry a TE code "
+        self.w(f"Across all **{total:,}** Orange Book products, **{has:,} carry a TE code "
                f"({pct(has, total)})** and **{total - has:,} do not ({pct(total - has, total)})**.")
         self.w()
-        self.w("That raw number overstates the problem. Broken out:")
-        self.w()
-        self.w("| Marketing status | Application | Has TE | Missing TE | % missing | Expected? |")
-        self.w("|---|---|---:|---:|---:|---|")
-        expected = {
-            ("RX", "N"): "Yes — a single-source brand with no generic gets no TE code",
-            ("RX", "A"): "**No — this is the real gap**",
-            ("DISCN", "N"): "Yes — FDA does not rate discontinued products",
-            ("DISCN", "A"): "Yes — FDA does not rate discontinued products",
-            ("OTC", "N"): "Yes — TE codes apply to prescription products",
-            ("OTC", "A"): "Yes — TE codes apply to prescription products",
-        }
+        self.w("| Marketing status | Application | Has TE | Missing TE | % missing |")
+        self.w("|---|---|---:|---:|---:|")
         order = {"RX": 0, "DISCN": 1, "OTC": 2}
         for r in sorted(rows, key=lambda r: (order.get(r["mkt_type"], 9), r["appl_type"])):
             tot = r["has_te"] + r["no_te"]
             kind = {"N": "NDA", "A": "ANDA"}.get(r["appl_type"], r["appl_type"])
             self.w(f"| {r['mkt_type']} | {kind} | {r['has_te']:,} | {r['no_te']:,} | "
-                   f"{pct(r['no_te'], tot)} | {expected.get((r['mkt_type'], r['appl_type']), '')} |")
+                   f"{pct(r['no_te'], tot)} |")
         self.w()
 
         # The denominator that matters: active multi-source equivalence groups.
         groups = collections.defaultdict(list)
         for r in self.conn.execute(
-                "SELECT appl_no, ingredient_key, dosage_form, route, strength_key, "
+                "SELECT appl_no, ingredient, dosage_form, route, strength, "
                 "te_code FROM ob_product WHERE mkt_type = 'RX'"):
-            groups[(r["ingredient_key"], r["dosage_form"], r["route"],
-                    r["strength_key"])].append(r)
+            groups[(r["ingredient"], r["dosage_form"], r["route"],
+                    orange_strength(r["strength"]))].append(r)
         multi = {k: v for k, v in groups.items()
                  if len({r["appl_no"] for r in v}) > 1}
         in_multi = sum(len(v) for v in multi.values())
         miss_multi = sum(1 for v in multi.values() for r in v if not r["te_code"])
         single = len(groups) - len(multi)
 
-        self.w("### 3.1 The denominator that matters")
+        self.w("### 3.1 Prescription products with the same presentation")
         self.w()
-        self.w("A TE code only means anything where more than one applicant markets the "
-               "same ingredient, dosage form, route and strength. Restricting to those "
-               "**active multi-source groups**:")
+        self.w("Count distinct FDA applications for each combination of ingredient, dosage form, "
+               "route and strength. The grouping removes only the specific Federal Register "
+               "footnote documented in the FDA preface. Products in a group may lack a shared TE code.")
         self.w()
         self.w("| Metric | Value |")
         self.w("|---|---:|")
-        self.w(f"| active (RX) equivalence groups | {len(groups):,} |")
-        self.w(f"| — single-source (no TE code possible) | {single:,} |")
-        self.w(f"| — multi-source (TE code expected) | {len(multi):,} |")
-        self.w(f"| products inside multi-source groups | {in_multi:,} |")
-        self.w(f"| **of those, missing a TE code** | **{miss_multi:,}** |")
-        self.w(f"| **effective TE coverage** | **{pct(in_multi - miss_multi, in_multi)}** |")
-        self.w()
-        self.w(f"**Headline: {pct(miss_multi, in_multi)} of products that should carry a TE "
-               f"code are missing one.** The {pct(total - has, total)} figure above is "
-               "dominated by discontinued and single-source products, for which FDA "
-               "assigns no rating by design.")
+        self.w(f"| Distinct RX presentations | {len(groups):,} |")
+        self.w(f"| Presentations with one application | {single:,} |")
+        self.w(f"| Presentations with multiple applications | {len(multi):,} |")
+        self.w(f"| Products in groups with multiple applications | {in_multi:,} |")
+        self.w(f"| Of these, products missing a TE code | {miss_multi:,} |")
+        self.w(f"| Of these, share with a TE code | {pct(in_multi - miss_multi, in_multi)} |")
         self.w()
 
         self.w("### 3.2 TE code distribution")
         self.w()
         codes = collections.Counter()
         for r in self.conn.execute("SELECT te_code FROM ob_product WHERE te_code <> ''"):
-            for c in te_subgroups(r["te_code"]):
-                codes[c] += 1
-        eq = sum(v for k, v in codes.items() if k.startswith(TE_EQUIVALENT_PREFIXES))
-        noneq = sum(v for k, v in codes.items() if k.startswith("B"))
-        self.w("| Code | Products | Grade it drives |")
-        self.w("|---|---:|---|")
-        for code, n in codes.most_common(14):
-            grade = ("A (rule A1)" if code.startswith("AB")
-                     else "A (rule A2)" if code.startswith(TE_EQUIVALENT_PREFIXES)
-                     else "B (rule B1)")
-            self.w(f"| `{code}` | {n:,} | {grade} |")
+            codes.update(te_subgroups(r["te_code"]))
+        self.w("A product with multiple codes contributes once to each code below. "
+               "A potential rule still requires a second product and a presentation check.")
         self.w()
-        self.w(f"Equivalence-bearing codes: **{eq:,}**; non-equivalence `B*` codes: "
-               f"**{noneq:,}** ({pct(noneq, eq + noneq)} of rated products).")
+        self.w("| All marketing statuses | Count |")
+        self.w("|---|---:|")
+        self.w(f"| Distinct products carrying a TE code | {has:,} |")
+        self.w(f"| Individual code assignments | {sum(codes.values()):,} |")
+        self.w()
+        self.w("| Code | Products | Potential rule |")
+        self.w("|---|---:|---|")
+        for code, count in sorted(codes.items(), key=lambda entry: (-entry[1], entry[0])):
+            rule = ("`A1`" if equivalent_codes(code, ab_only=True) else "`A2`" if equivalent_codes(code)
+                    else "`B1`" if code.startswith("B") else "Not evaluated")
+            self.w(f"| `{code}` | {count:,} | {rule} |")
         self.w()
 
-        self.w("### 3.3 Reference-listed-drug subgroups (the `AB1`/`AB2` trap)")
+        self.w("### 3.3 Numbered AB subgroups")
         self.w()
-        partitioned = 0
-        for v in multi.values():
-            subs = {c for r in v for c in te_subgroups(r["te_code"]) if c.startswith("AB")}
-            if len({c for c in subs if len(c) > 2}) > 1:
-                partitioned += 1
-        self.w(f"**{partitioned:,}** active multi-source groups are split across more than "
-               "one numbered `AB<n>` subgroup. Within those groups, two `AB`-rated products "
-               "are **not** interchangeable unless their subgroup codes intersect — `AB1` "
-               "and `AB2` denote different reference-listed drugs.")
+        examples = []
+        for key, members in sorted(multi.items()):
+            numbered = sorted({c for r in members for c in equivalent_codes(r["te_code"], ab_only=True)
+                               if c != "AB"})
+            if len(numbered) > 1:
+                examples.append((*key, numbered))
+        self.w(f"**{len(examples):,}** presentations with multiple applications carry more than "
+               "one numbered AB code. `AB1` and `AB2` alone do not establish a shared subgroup. "
+               "The comparison uses the intersection of both complete code sets. Disjoint sets "
+               "of supported codes lead to `B3`.")
         self.w()
-        example = self.conn.execute("""
-            SELECT ingredient, df_route, strength, GROUP_CONCAT(DISTINCT te_code) codes
-            FROM ob_product WHERE mkt_type = 'RX' AND te_code LIKE 'AB_'
-            GROUP BY ingredient_key, df_route, strength_key
-            HAVING COUNT(DISTINCT te_code) > 1 LIMIT 3""").fetchall()
-        if example:
-            self.w("Worked examples from the current data:")
-            self.w()
-            self.w("| Ingredient | Dosage form / route | Strength | Coexisting codes |")
+        if examples:
+            self.w("| Ingredient | Dosage form / route | Strength | Codes present |")
             self.w("|---|---|---|---|")
-            for r in example:
-                self.w(f"| {r['ingredient'][:44]} | {r['df_route']} | {r['strength']} | "
-                       f"`{r['codes']}` |")
-            self.w()
-            self.w("The module compares TE codes by **set intersection**, so these resolve "
-                   "to grade **B** (rule `B3`), not grade A.")
+            for ingredient, form, route, strength, subgroup in examples[:3]:
+                self.w(f"| {ingredient} | {form} / {route} | `{strength}` | `{', '.join(subgroup)}` |")
             self.w()
 
     def biologics(self):
@@ -326,25 +295,25 @@ class Report:
         bios = self.stat("purple_book", "biosimilar_351k")
         inter = self.stat("purple_book", "interchangeable_351k")
         ref = self.stat("purple_book", "reference_351a")
-        self.w("| Licence type | Products | Share | Grade it drives |")
+        self.w("| Licence type | Products | Share | Potential rule |")
         self.w("|---|---:|---:|---|")
         self.w(f"| `351(a)` reference biologic | {ref:,} | {pct(ref, total)} | "
                "reference side of the comparison |")
         self.w(f"| `351(k) Biosimilar` | {bios:,} | {pct(bios, total)} | "
-               "**B** (rule `B4`) — prescriber required |")
+               "`B4` against its reference |")
         self.w(f"| `351(k) Interchangeable` | {inter:,} | {pct(inter, total)} | "
-               "**A** (rule `A3`) — pharmacy substitution |")
+               "`A3` against its reference |")
         self.w()
         linked = self.conn.execute(
             "SELECT COUNT(*) n FROM pb_product WHERE ref_proper_name_key <> ''").fetchone()["n"]
-        self.w(f"{linked:,} products name a reference product, which is what the 351(k) "
-               "branch matches on. Interchangeability is determined **only against the "
-               "reference product**: two follow-on biologics of the same reference get "
-               "grade **B** (rule `B5`) even when each is individually interchangeable.")
+        self.w(f"{linked:,} products name a reference. Each follow-on product is evaluated "
+               "against its own reference. Comparing two follow-ons of that reference yields "
+               "`B5`. When specific presentations cannot be verified, `U3` retains the "
+               "license relationship for review.")
         self.w()
 
     def adjudicability(self, sample: int = 0):
-        self.w("## 5. End-to-end adjudicability")
+        self.w("## 5. Identifier coverage before product checks")
         self.w()
         rx_ob = self.stat("mapping", "distinct_rxcui_reaching_orange_book")
         rx_pb = self.stat("mapping", "distinct_rxcui_reaching_purple_book")
@@ -357,11 +326,11 @@ class Report:
             SELECT COUNT(DISTINCT m.rxcui) n FROM map_rxcui_appl m
             JOIN ob_product o ON o.appl_no = m.appl_no
             WHERE m.in_orange_book = 1 AND o.te_code LIKE 'AB%'""").fetchone()["n"]
-        self.w("| Capability | Distinct RXCUIs | Share of mapped |")
+        self.w("| Application link | Distinct RXCUIs | Share of RxCUIs in the directory |")
         self.w("|---|---:|---:|")
         self.w(f"| reach an Orange Book product | {rx_ob:,} | {pct(rx_ob, rx_all)} |")
         self.w(f"| reach a product carrying **any** TE code | {gradeable:,} | {pct(gradeable, rx_all)} |")
-        self.w(f"| reach an `AB*`-rated product (grade **A** possible) | {ab_capable:,} | "
+        self.w(f"| reach an `AB*`-rated product | {ab_capable:,} | "
                f"{pct(ab_capable, rx_all)} |")
         self.w(f"| reach a Purple Book biologic | {rx_pb:,} | {pct(rx_pb, rx_all)} |")
         self.w()
@@ -369,7 +338,8 @@ class Report:
                "A missing identifier (`U0`), a missing ATC mapping (`U1`) or no FDA "
                "or ATC mapping (`U2`) may prevent adjudication. `U3` marks an unverified "
                "biologic presentation. `U4` records insufficient product or ingredient "
-               "identity despite classification information. Each gap is reported "
+               "identity despite classification information. `U5` requires selection of specific "
+               "Orange Book products when candidate findings or presentations differ. Each gap is reported "
                "separately from an established `D1` or `D2` finding.")
         self.w()
 
@@ -475,21 +445,17 @@ class Report:
         ).fetchone() else 6
         self.w(f"## {n}. Known limitations")
         self.w()
-        self.w("1. **ATC level-5 vs level-4.** The brief asked for grade C on *\"same ATC "
-               "level 5, different ingredient\"*. A level-5 ATC code names one chemical "
-               "substance, so two products sharing it differ only as salts, esters or "
-               "isomers — that case is implemented as rule `C1`. The broader "
-               "therapeutic-interchange case (atorvastatin vs simvastatin, both `C10AA`) "
-               "sits one level up and is implemented as rule `C2`. Both are reported "
-               "separately so neither is conflated with the other.")
+        self.w("1. **ATC levels.** The [WHO classification guide](https://www.who.int/tools/atc-ddd-toolkit/atc-classification) "
+               "describes how products are classified. `C1` requires compatible fifth-level codes, a shared "
+               "base ingredient and distinct precise ingredients. `C2` marks different ingredients in a "
+               "shared fourth-level subgroup. A classification alone cannot establish substitution.")
         self.w("2. **NDC join granularity.** Product mapping uses the 9-digit labeler and "
                "product code. Acquisition costs require the full 11-digit package code.")
         self.w("3. **Strength parsing.** A matching mass alone may be insufficient. "
                "The adjudicator checks the original Orange Book strength, form and route "
                "and checks explicit RxNorm fill volumes when provided.")
-        self.w("4. **State law is out of scope.** Grade A reflects the *federal* "
-               "determination. Actual pharmacy substitution is governed by state statute, "
-               "which the module does not model.")
+        self.w("4. **Prescription review.** The project does not assess individual prescriptions "
+               "or local dispensing requirements. Consult a pharmacist or prescriber.")
         self.w("5. **openFDA `openfda.rxcui` is SPL-derived.** It is a labelling-level "
                "annotation, so a listing can name several RXCUIs. Strength is therefore "
                "pinned from RxNorm's `SCDC` rather than from the NDC listing wherever "
@@ -510,7 +476,9 @@ class Report:
 
 def main(output: str | Path | None = None, db_path: Path | None = None) -> Path:
     out = Path(output) if output else DEFAULT_OUT
-    text = Report(db_path or DB_PATH).build()
+    report = Report(db_path or DB_PATH)
+    with closing(report.conn):
+        text = report.build()
     out.write_text(text, encoding="utf-8")
     print(f"Wrote {out}  ({len(text.splitlines())} lines)")
     return out

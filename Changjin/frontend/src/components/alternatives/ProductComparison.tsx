@@ -62,6 +62,17 @@ const fields: [string, (p: Product) => string | null | undefined, boolean?][] = 
   ['Effective date', p => p.effectiveDate],
 ];
 
+function SourceStrength({ product }: { product: Product }) {
+  if (!('teCode' in product) || !product.sourceStrength) return null;
+  return (
+    <Typography variant="body2" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
+      <strong>{productId(product)} · Orange Book strength and footnote</strong>
+      <br />
+      {product.sourceStrength}
+    </Typography>
+  );
+}
+
 const ComparisonTable = ({ a, b }: { a: Product; b: Product }) => (
   <TableContainer>
     <Table
@@ -102,6 +113,15 @@ const ComparisonTable = ({ a, b }: { a: Product; b: Product }) => (
             </TableRow>
           );
         })}
+        {[a, b].map(product =>
+          'teCode' in product && product.sourceStrength ? (
+            <TableRow key={productId(product)}>
+              <TableCell colSpan={3}>
+                <SourceStrength product={product} />
+              </TableCell>
+            </TableRow>
+          ) : null
+        )}
       </TableBody>
     </Table>
   </TableContainer>
@@ -135,6 +155,7 @@ const ProductRecord = ({ product }: { product: Product }) => (
             .filter(Boolean)
             .join(' · ')}
     </Typography>
+    <SourceStrength product={product} />
     {product.ndc &&
     product.effectiveDate &&
     product.acquisitionCost != null &&

@@ -21,6 +21,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from subst_data.package_audit import audit_packages
+from subst_data.grade import orange_strength
 from check_data_freshness import DATA, EXTRACTS, check, snapshot_id
 from subst_data import (biologic_sanity, build_db, export_atc_classes, export_biologics,
                         export_frontend, ingredient_atc, nadac, rxnav, sources, structures)
@@ -51,13 +52,16 @@ def audit_ob(groups, conn=None, *, expected_count=None):
             issues.append(f"{key} invalid subgroup")
         for m in members:
             product = (m["a"], m["no"])
+            raw = m.get("source_strength", g["s"])
+            if not isinstance(raw, str) or not g["s"] or orange_strength(raw) != g["s"]:
+                issues.append(f"{key} {product} inconsistent source strength")
             if not all(product) or code not in [c.strip() for c in m["te"].split(",")]:
                 issues.append(f"{key} {product} missing shared TE code")
             if conn is not None:
                 r = rows.get(product)
                 if not r or (r["ingredient"], r["dosage_form"], r["route"], r["strength"],
                              r["trade_name"], r["te_code"]) != (
-                        g["i"], g["df"], g["r"], g["s"], m["t"], m["te"]):
+                        g["i"], g["df"], g["r"], raw, m["t"], m["te"]):
                     issues.append(f"{key} {product} conflicts with FDA")
         if g["sv"] is None:
             continue

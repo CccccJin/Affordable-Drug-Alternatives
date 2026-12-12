@@ -46,7 +46,8 @@ def render(res: dict) -> str:
 
     w("# Regulatory Substitutability evaluation")
     w("")
-    w(f"Generated {datetime.now(timezone.utc).date().isoformat()} UTC by `python evaluate.py run` "
+    source = res.get("command", "python evaluate.py run")
+    w(f"Generated {datetime.now(timezone.utc).date().isoformat()} UTC by `{source}` "
       f"on the **{res['split'].upper()}** split.")
     w("")
     w("The labels and the adjudicator both use FDA Orange Book therapeutic equivalence codes. "
@@ -144,6 +145,25 @@ def render(res: dict) -> str:
             ("supported", "Both labelled products supported"),
         ]:
             w(f"| {description} | {audit.get(key, 0)} |")
+        w("")
+    uncertain = [r for r in checks.get("positive", ()) if r["rule"] == "U5" and "candidate_rules" in r]
+    if uncertain:
+        w("### Product selection required (`U5`)")
+        w("")
+        w("Each row counts positive labels for one ordered RxCUI pair. The rule counts are "
+          "candidate product pairs for a single lookup. The last column gives one example "
+          "per rule and presentation. These examples cannot settle the entire query.")
+        w("")
+        w("| RxCUIs | Labels | Candidate pairs by rule | Example FDA product IDs |")
+        w("|---|---:|---|---|")
+        counts = Counter((r["a"], r["b"]) for r in uncertain)
+        for (a, b), n in sorted(counts.items()):
+            row = next(r for r in uncertain if (r["a"], r["b"]) == (a, b))
+            rules = ", ".join(f"`{k}` × {v}" for k, v in sorted(row["candidate_rules"].items()))
+            examples = [f"`{e['rule']}` {e['a_appl_no']}/{e['a_product_no']} and "
+                        f"{e['b_appl_no']}/{e['b_product_no']}" for e in row["product_findings"]]
+            examples.extend("Unpaired " + e["product"] for e in row["unmatched_presentations"])
+            w(f"| `{a}` / `{b}` | {n} | {rules} | {'<br>'.join(examples)} |")
         w("")
     w("### Negative labels by difficulty")
     w("")

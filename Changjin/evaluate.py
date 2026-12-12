@@ -44,7 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from subst_data import evalset as ES  # noqa: E402
-from subst_data.grade import Adjudicator, equivalent_codes  # noqa: E402
+from subst_data.grade import Adjudicator, equivalent_codes, orange_strength  # noqa: E402
 from subst_data.structures import build as build_structures  # noqa: E402
 
 CACHE = Path(__file__).resolve().parent / "subst_data" / "cache"
@@ -124,12 +124,18 @@ def is_ab_equivalent(a, b) -> bool:
         return False
     if a["dosage_form"] != b["dosage_form"] or a["route"] != b["route"]:
         return False
-    if a["strength_key"] != b["strength_key"]:
+    if "ingredient" in a.keys() or "ingredient" in b.keys():
+        if ("ingredient" not in a.keys() or "ingredient" not in b.keys()
+                or not a["ingredient"] or a["ingredient"] != b["ingredient"]):
+            return False
+    if "strength" in a.keys() or "strength" in b.keys():
+        if "strength" not in a.keys() or "strength" not in b.keys():
+            return False
+        dose = orange_strength(a["strength"])
+        if not dose or dose != orange_strength(b["strength"]):
+            return False
+    elif not a["strength_key"] or a["strength_key"] != b["strength_key"]:
         return False
-    for field in ("ingredient", "strength"):
-        if field in a.keys() or field in b.keys():
-            if field not in a.keys() or field not in b.keys() or not a[field] or a[field] != b[field]:
-                return False
     return bool(equivalent_codes(a["te_code"], ab_only=True)
                 & equivalent_codes(b["te_code"], ab_only=True))
 
@@ -284,6 +290,9 @@ class Evaluator:
             audit = self._check_label(p, v) if p["stratum"] == "positive" else {}
             if p["stratum"] == "medium_negative" and p.get("tanimoto") is not None:
                 audit = {key: p[key] for key in ("tanimoto", "ingredient_a", "ingredient_b")}
+            if v.rule_id == "U5":
+                audit.update({key: v.details[key] for key in (
+                    "candidate_rules", "product_findings", "unmatched_presentations")})
             verdicts[p["stratum"]].append({
                 "pair": p, "grade": v.grade, "rule": v.rule_id, "audit": audit})
 

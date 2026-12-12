@@ -93,14 +93,26 @@ for (const [file, index, lookup, coverage] of [
 ]) {
   const hits = new Map()
   const count = owners.size
+  const annotated = new Set()
   let quoted = 0
   const raw = await json(file)
+  assert.equal(coverage.members, raw.groups.reduce((n, g) => n + g.mem.length, 0))
   for (const group of raw.groups) for (const row of group.mem) {
     const id = row.a + '/' + row.no
     assert.ok(isProductId(id) && index.has(id), id)
     if (!hits.has(row.t)) hits.set(row.t, new Set(lookup(row.t).flatMap(g => g.members.map(productId))))
     assert.ok(hits.get(row.t).has(id), id + ' missing from ' + row.t)
     const product = index.get(id)
+    if ('te' in row) {
+      assert.deepEqual([product.ingredient, product.dosageForm, product.route, product.strength,
+        product.teCode, product.tradeName, product.applicant, product.sourceStrength],
+        [group.i, group.df, group.r, group.s, row.te, row.t, row.m, row.source_strength])
+      if (row.source_strength) {
+        assert.equal(row.source_strength, group.s +
+          ' **Federal Register determination that product was not discontinued or withdrawn for safety or effectiveness reasons**')
+        annotated.add(id)
+      }
+    }
     const quotes = [row, ...(row.other_packages ?? [])]
     assert.equal(quotes.length, (product.otherPackages?.length ?? 0) + 1)
     const selected = quotes.map(q => {
@@ -123,7 +135,7 @@ for (const [file, index, lookup, coverage] of [
     assert.equal(selectPackage(product, 'invalid'), undefined)
   }
   assert.equal(owners.size - count, coverage.packages)
-  console.log(file, { products: index.size, quoted, packages: coverage.packages })
+  console.log(file, { products: index.size, quoted, packages: coverage.packages, annotated: annotated.size })
 }
 
 // Include pairs in separate TE subgroups that a group-only check would miss.

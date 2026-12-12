@@ -58,7 +58,8 @@ function parsePackage(value: unknown): NadacPackage {
 function evidence(p: Product): Evidence {
   return {
     tradeName: p.tradeName, applicant: p.applicant, ingredient: p.ingredient,
-    strength: p.strength, dosageForm: p.dosageForm, route: p.route,
+    strength: ('teCode' in p && p.sourceStrength) || p.strength,
+    dosageForm: p.dosageForm, route: p.route,
     device: 'device' in p ? p.device ?? null : null,
     teCode: 'teCode' in p ? p.teCode : null,
     licenseType: 'licenseType' in p ? p.licenseType : null,

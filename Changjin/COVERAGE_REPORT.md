@@ -1,17 +1,17 @@
-# Drug Substitutability — Data Coverage Report
+# Regulatory Substitutability · Data coverage
 
 Generated 2026-12-12 by `python substitutability.py coverage`.
 
-This report states what the substitutability module can and cannot adjudicate, and why. Percentages that look alarming in isolation are decomposed against the denominator that actually matters.
+This report counts the underlying records and mappings before a product comparison. The website publishes a narrower selection of groups. A link to an FDA application alone cannot identify a dose, a package or a rule for a specific pair.
 
 ## 1. Source inventory
 
 | Source | File | Records | Notes |
 |---|---|---:|---|
 | FDA Orange Book | `products.txt` | 49,166 | marketed + discontinued drug products |
-| FDA Orange Book | `patent.txt` | 22,833 | listed patents, used to explain absent generics |
-| FDA Orange Book | `exclusivity.txt` | 2,480 | marketing exclusivity periods |
-| openFDA NDC Directory | `drug-ndc-0001-of-0001.json` | 138,921 | export 2026-12-11; the RXCUI↔application bridge |
+| FDA Orange Book | `patent.txt` | 22,833 | patent listings for specific products |
+| FDA Orange Book | `exclusivity.txt` | 2,480 | exclusivity listings for specific products |
+| openFDA NDC Directory | `drug-ndc-0001-of-0001.json` | 138,921 | export 2026-12-11 · links RxCUI to application number |
 | FDA Purple Book | `purplebook.csv` | 2,256 | licensed biologics |
 | RxNorm | RxNav REST API | on demand | local UMLS `.RRF` release used instead when present |
 | WHO ATC | via RxNorm `SAB='ATC'` | on demand | level-5 substance codes |
@@ -20,7 +20,7 @@ This report states what the substitutability module can and cannot adjudicate, a
 
 ## 2. Identifier mapping coverage (RXCUI ↔ Application Number ↔ NDC)
 
-The Orange Book carries **no NDC** and openFDA carries **no TE code**, so every verdict has to cross this bridge:
+The NDC Directory can connect a concept to an application. This diagram shows one source of candidate products.
 
 ```
 RXCUI --(openFDA openfda.rxcui)--> NDC --(application_number)--> ANDA/NDA/BLA
@@ -38,9 +38,9 @@ RXCUI --(openFDA openfda.rxcui)--> NDC --(application_number)--> ANDA/NDA/BLA
 | …that reach a Purple Book product | 2,376 | 14.3% |  |
 | **mapping failures** (no route to an application) | 3,371 | 20.3% | RXCUI present in openFDA but no route to an FDA application |
 
-**Mapping failure rate: 20.3%** (3,371 of 16,633 RXCUIs).
+**3,371 of 16,633 RXCUIs (20.3%)** lack an application link.
 
-Those failures are not random — they are product classes that have no FDA application by definition:
+The following categories have listings without an application number. A single RxCUI can appear in several categories and may also have a linked listing.
 
 | Marketing category of the unmappable NDC | Distinct RXCUIs |
 |---|---:|
@@ -53,7 +53,7 @@ Those failures are not random — they are product classes that have no FDA appl
 | EMERGENCY USE AUTHORIZATION | 5 |
 | ANDA | 2 |
 
-OTC monograph drugs, homeopathic and unapproved listings and bulk ingredients are outside the Orange Book by design, so no therapeutic-equivalence verdict is available for them. What the module answers instead depends on the other source: where WHO has classified the substance it still compares by class, returning **C** when the classes relate and **D** when they do not; where WHO has not, the pair is not adjudicated at all and the verdict is a grade **U** rule naming the missing source.
+A missing application link leaves FDA product identity unverified. Where available, ATC codes provide a separate classification comparison.
 
 ### 2.2 Where NDC records lose the join
 
@@ -75,97 +75,101 @@ Retained **135,452** distinct 9-digit codes. Excluded **1,033** codes with confl
 | — of which have no marketed (RX) product at all | 13,622 | 85.8% of unlinked |
 | — of which do have a marketed product (**genuine gap**) | 2,247 | 14.2% of unlinked |
 
-So the headline 57.6% unlinked is mostly withdrawn products that no longer have an NDC listing. The genuine gap — applications with a marketed product but no RXCUI edge — is **2,247 applications, 8.2% of the Orange Book**.
+**2,247 applications (8.2% of all Orange Book applications)** have a marketed prescription product but no RxCUI link in this mapping. No reason for a missing link is inferred.
 
-Purple Book: 513 of 865 BLAs (59.3%) link to at least one RXCUI.
+In the Purple Book, 513 of 865 BLAs (59.3%) link to at least one RXCUI.
 
 ## 3. Therapeutic-equivalence (TE) code coverage
 
-**This is the section the grading depends on.** A grade **A** verdict requires an `AB*` code on both products; without a TE code the best available answer is grade **B**.
+For matched prescription products, `A1` requires a shared AB code including any numeric suffix. `A2` covers supported formulation-specific codes. An absent rating can lead to `B2`. See the [FDA Orange Book preface](https://www.fda.gov/drugs/development-approval-process-drugs/orange-book-preface).
 
-Across all **49,166** Orange Book products: **22,138 carry a TE code (45.0%)** and **27,028 do not (55.0%)**.
+Across all **49,166** Orange Book products, **22,138 carry a TE code (45.0%)** and **27,028 do not (55.0%)**.
 
-That raw number overstates the problem. Broken out:
+| Marketing status | Application | Has TE | Missing TE | % missing |
+|---|---|---:|---:|---:|
+| RX | ANDA | 19,739 | 470 | 2.3% |
+| RX | NDA | 2,399 | 2,364 | 49.6% |
+| DISCN | ANDA | 0 | 17,425 | 100.0% |
+| DISCN | NDA | 0 | 5,980 | 100.0% |
+| OTC | ANDA | 0 | 573 | 100.0% |
+| OTC | NDA | 0 | 216 | 100.0% |
 
-| Marketing status | Application | Has TE | Missing TE | % missing | Expected? |
-|---|---|---:|---:|---:|---|
-| RX | ANDA | 19,739 | 470 | 2.3% | **No — this is the real gap** |
-| RX | NDA | 2,399 | 2,364 | 49.6% | Yes — a single-source brand with no generic gets no TE code |
-| DISCN | ANDA | 0 | 17,425 | 100.0% | Yes — FDA does not rate discontinued products |
-| DISCN | NDA | 0 | 5,980 | 100.0% | Yes — FDA does not rate discontinued products |
-| OTC | ANDA | 0 | 573 | 100.0% | Yes — TE codes apply to prescription products |
-| OTC | NDA | 0 | 216 | 100.0% | Yes — TE codes apply to prescription products |
+### 3.1 Prescription products with the same presentation
 
-### 3.1 The denominator that matters
-
-A TE code only means anything where more than one applicant markets the same ingredient, dosage form, route and strength. Restricting to those **active multi-source groups**:
+Count distinct FDA applications for each combination of ingredient, dosage form, route and strength. The grouping removes only the specific Federal Register footnote documented in the FDA preface. Products in a group may lack a shared TE code.
 
 | Metric | Value |
 |---|---:|
-| active (RX) equivalence groups | 6,158 |
-| — single-source (no TE code possible) | 2,573 |
-| — multi-source (TE code expected) | 3,585 |
-| products inside multi-source groups | 22,374 |
-| **of those, missing a TE code** | **334** |
-| **effective TE coverage** | **98.5%** |
-
-**Headline: 1.5% of products that should carry a TE code are missing one.** The 55.0% figure above is dominated by discontinued and single-source products, for which FDA assigns no rating by design.
+| Distinct RX presentations | 6,109 |
+| Presentations with one application | 2,517 |
+| Presentations with multiple applications | 3,592 |
+| Products in groups with multiple applications | 22,430 |
+| Of these, products missing a TE code | 334 |
+| Of these, share with a TE code | 98.5% |
 
 ### 3.2 TE code distribution
 
-| Code | Products | Grade it drives |
+A product with multiple codes contributes once to each code below. A potential rule still requires a second product and a presentation check.
+
+| All marketing statuses | Count |
+|---|---:|
+| Distinct products carrying a TE code | 22,138 |
+| Individual code assignments | 22,449 |
+
+| Code | Products | Potential rule |
 |---|---:|---|
-| `AB` | 15,081 | A (rule A1) |
-| `AP` | 3,834 | A (rule A2) |
-| `AA` | 1,045 | A (rule A2) |
-| `AB1` | 730 | A (rule A1) |
-| `AT` | 523 | A (rule A2) |
-| `AB2` | 436 | A (rule A1) |
-| `AB3` | 250 | A (rule A1) |
-| `AN` | 132 | A (rule A2) |
-| `AB4` | 102 | A (rule A1) |
-| `AO` | 74 | A (rule A2) |
-| `AP1` | 68 | A (rule A2) |
-| `BX` | 49 | B (rule B1) |
-| `AT1` | 46 | A (rule A2) |
-| `AP2` | 38 | A (rule A2) |
+| `AB` | 15,081 | `A1` |
+| `AP` | 3,834 | `A2` |
+| `AA` | 1,045 | `A2` |
+| `AB1` | 730 | `A1` |
+| `AT` | 523 | `A2` |
+| `AB2` | 436 | `A1` |
+| `AB3` | 250 | `A1` |
+| `AN` | 132 | `A2` |
+| `AB4` | 102 | `A1` |
+| `AO` | 74 | `A2` |
+| `AP1` | 68 | Not evaluated |
+| `BX` | 49 | `B1` |
+| `AT1` | 46 | Not evaluated |
+| `AP2` | 38 | Not evaluated |
+| `AT2` | 21 | Not evaluated |
+| `AT3` | 9 | Not evaluated |
+| `BP` | 5 | `B1` |
+| `AP3` | 2 | Not evaluated |
+| `BD` | 2 | `B1` |
+| `BC` | 1 | `B1` |
+| `BS` | 1 | `B1` |
 
-Equivalence-bearing codes: **22,391**; non-equivalence `B*` codes: **58** (0.3% of rated products).
+### 3.3 Numbered AB subgroups
 
-### 3.3 Reference-listed-drug subgroups (the `AB1`/`AB2` trap)
+**65** presentations with multiple applications carry more than one numbered AB code. `AB1` and `AB2` alone do not establish a shared subgroup. The comparison uses the intersection of both complete code sets. Disjoint sets of supported codes lead to `B3`.
 
-**65** active multi-source groups are split across more than one numbered `AB<n>` subgroup. Within those groups, two `AB`-rated products are **not** interchangeable unless their subgroup codes intersect — `AB1` and `AB2` denote different reference-listed drugs.
-
-Worked examples from the current data:
-
-| Ingredient | Dosage form / route | Strength | Coexisting codes |
+| Ingredient | Dosage form / route | Strength | Codes present |
 |---|---|---|---|
-| ALBUTEROL SULFATE | AEROSOL, METERED;INHALATION | EQ 0.09MG BASE/INH | `AB2,AB1,AB3` |
-| AMPHETAMINE ASPARTATE; AMPHETAMINE SULFATE;  | CAPSULE, EXTENDED RELEASE;ORAL | 6.25MG;6.25MG;6.25MG;6.25MG | `AB1,AB2` |
-| BUPROPION HYDROCHLORIDE | TABLET, EXTENDED RELEASE;ORAL | 150MG | `AB3,AB2,AB1` |
-
-The module compares TE codes by **set intersection**, so these resolve to grade **B** (rule `B3`), not grade A.
+| ALBUTEROL SULFATE | AEROSOL, METERED / INHALATION | `EQ 0.09MG BASE/INH` | `AB1, AB2, AB3` |
+| AMPHETAMINE ASPARTATE; AMPHETAMINE SULFATE; DEXTROAMPHETAMINE SACCHARATE; DEXTROAMPHETAMINE SULFATE | CAPSULE, EXTENDED RELEASE / ORAL | `6.25MG;6.25MG;6.25MG;6.25MG` | `AB1, AB2` |
+| BUPROPION HYDROCHLORIDE | TABLET, EXTENDED RELEASE / ORAL | `150MG` | `AB1, AB2, AB3` |
 
 ## 4. Biologics coverage (Purple Book)
 
-| Licence type | Products | Share | Grade it drives |
+| Licence type | Products | Share | Potential rule |
 |---|---:|---:|---|
 | `351(a)` reference biologic | 2,005 | 88.9% | reference side of the comparison |
-| `351(k) Biosimilar` | 98 | 4.3% | **B** (rule `B4`) — prescriber required |
-| `351(k) Interchangeable` | 153 | 6.8% | **A** (rule `A3`) — pharmacy substitution |
+| `351(k) Biosimilar` | 98 | 4.3% | `B4` against its reference |
+| `351(k) Interchangeable` | 153 | 6.8% | `A3` against its reference |
 
-251 products name a reference product, which is what the 351(k) branch matches on. Interchangeability is determined **only against the reference product**: two follow-on biologics of the same reference get grade **B** (rule `B5`) even when each is individually interchangeable.
+251 products name a reference. Each follow-on product is evaluated against its own reference. Comparing two follow-ons of that reference yields `B5`. When specific presentations cannot be verified, `U3` retains the license relationship for review.
 
-## 5. End-to-end adjudicability
+## 5. Identifier coverage before product checks
 
-| Capability | Distinct RXCUIs | Share of mapped |
+| Application link | Distinct RXCUIs | Share of RxCUIs in the directory |
 |---|---:|---:|
 | reach an Orange Book product | 10,812 | 65.0% |
 | reach a product carrying **any** TE code | 6,307 | 37.9% |
-| reach an `AB*`-rated product (grade **A** possible) | 4,570 | 27.5% |
+| reach an `AB*`-rated product | 4,570 | 27.5% |
 | reach a Purple Book biologic | 2,376 | 14.3% |
 
-An RXCUI outside these sets is not a silent failure. Where ATC relates the substances the module returns grade **C**; where nothing does, it returns a grade **U** rule naming the source that is missing -- `U1` when the FDA listings describe the concept but WHO has not classified it, `U2` when none of these sources describes it at all. Neither is a **D**, which would assert that the pair was checked and found unrelated. The specific reason is recorded in the evidence chain.
+These counts measure mappings, before checking the exact product pair. A missing identifier (`U0`), a missing ATC mapping (`U1`) or no FDA or ATC mapping (`U2`) may prevent adjudication. `U3` marks an unverified biologic presentation. `U4` records insufficient product or ingredient identity despite classification information. `U5` requires selection of specific Orange Book products when candidate findings or presentations differ. Each gap is reported separately from an established `D1` or `D2` finding.
 
 ## 6. Pharmacy acquisition cost coverage (CMS NADAC)
 
@@ -223,8 +227,8 @@ NADAC reports pharmacy acquisition costs per pricing unit. Amounts with differen
 
 ## 7. Known limitations
 
-1. **ATC level-5 vs level-4.** The brief asked for grade C on *"same ATC level 5, different ingredient"*. A level-5 ATC code names one chemical substance, so two products sharing it differ only as salts, esters or isomers — that case is implemented as rule `C1`. The broader therapeutic-interchange case (atorvastatin vs simvastatin, both `C10AA`) sits one level up and is implemented as rule `C2`. Both are reported separately so neither is conflated with the other.
+1. **ATC levels.** The [WHO classification guide](https://www.who.int/tools/atc-ddd-toolkit/atc-classification) describes how products are classified. `C1` requires compatible fifth-level codes, a shared base ingredient and distinct precise ingredients. `C2` marks different ingredients in a shared fourth-level subgroup. A classification alone cannot establish substitution.
 2. **NDC join granularity.** Product mapping uses the 9-digit labeler and product code. Acquisition costs require the full 11-digit package code.
 3. **Strength parsing.** A matching mass alone may be insufficient. The adjudicator checks the original Orange Book strength, form and route and checks explicit RxNorm fill volumes when provided.
-4. **State law is out of scope.** Grade A reflects the *federal* determination. Actual pharmacy substitution is governed by state statute, which the module does not model.
+4. **Prescription review.** The project does not assess individual prescriptions or local dispensing requirements. Consult a pharmacist or prescriber.
 5. **openFDA `openfda.rxcui` is SPL-derived.** It is a labelling-level annotation, so a listing can name several RXCUIs. Strength is therefore pinned from RxNorm's `SCDC` rather than from the NDC listing wherever RxNorm provides it.

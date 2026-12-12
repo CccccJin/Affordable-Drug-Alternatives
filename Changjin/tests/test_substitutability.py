@@ -225,7 +225,7 @@ EXPECTED_RULES = {
     "D1": "D", "D2": "D",
     # Gaps in what can be adjudicated, not findings about the pair. See
     # docs/adr/0002-unknown-is-not-a-grade-d.md.
-    "U0": "U", "U1": "U", "U2": "U", "U3": "U", "U4": "U",
+    "U0": "U", "U1": "U", "U2": "U", "U3": "U", "U4": "U", "U5": "U",
 }
 
 
@@ -295,7 +295,7 @@ EXPECTED_ACTION_GROUPS = {
     # Each gap leaves the reader a different next step, so none of them can
     # share a sentence with another.
     frozenset({"U0"}), frozenset({"U1"}), frozenset({"U2"}), frozenset({"U3"}),
-    frozenset({"U4"}),
+    frozenset({"U4"}), frozenset({"U5"}),
 }
 
 

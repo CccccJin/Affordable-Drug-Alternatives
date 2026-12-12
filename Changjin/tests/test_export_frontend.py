@@ -119,6 +119,20 @@ def test_price_is_matched_to_the_group_strength(conn):
     assert lipitor["p"] == 20.0, "quoted the 10 mg price against the 40 mg group"
 
 
+def test_group_preserves_the_full_fda_strength_field_on_annotated_products(conn):
+    note = (" **Federal Register determination that product was not discontinued or "
+            "withdrawn for safety or effectiveness reasons**")
+    conn.execute("UPDATE ob_product SET strength_key=strength_key || ? WHERE appl_no='NDA020702'", (note,))
+    group = only_group(build_payload(conn))
+    assert group["s"] == "EQ 40MG BASE"
+    generic, brand = group["mem"]
+    assert "source_strength" not in generic
+    assert (brand["a"], brand["source_strength"], brand["p"]) == ("NDA020702", "EQ 40MG BASE" + note, 20)
+    conn.execute("UPDATE ob_product SET strength_key='EQ 40MG BASE **check formulation**' "
+                 "WHERE appl_no='NDA020702'")
+    assert not build_payload(conn)["groups"]
+
+
 def test_brand_comes_from_the_nadac_classification(conn):
     group = only_group(build_payload(conn))
     by_name = {m["t"]: m for m in group["mem"]}

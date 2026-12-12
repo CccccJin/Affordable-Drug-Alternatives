@@ -320,6 +320,18 @@ def test_a_multicode_anchor_does_not_authorise_a_cross_subgroup_difference(tmp_p
         conn.execute("DELETE FROM nadac_acquisition_cost WHERE ndc9='000000002'")
     assert pc.compare("2").originator is None
 
+    # The first product's source note belongs to the record, not the group header.
+    raw = ("40MG **Federal Register determination that product was not discontinued or "
+           "withdrawn for safety or effectiveness reasons**")
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE ob_product SET strength=? WHERE appl_no='NDA000001'", (raw,))
+    annotated = pc.compare("1")
+    assert annotated.strength == "40MG"
+    assert {p.appl_no: p.strength for p in annotated.products} == {
+        "NDA000001": raw, "NDA000002": "40MG", "NDA000003": "40MG", "NDA000004": "40MG"}
+    pc.adj.conn.close()
+
+
 def test_conflicting_same_day_quotes_never_depend_on_csv_order(tmp_path):
     from subst_data.nadac import load
 

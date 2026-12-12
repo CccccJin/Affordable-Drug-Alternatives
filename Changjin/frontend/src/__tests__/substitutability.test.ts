@@ -56,6 +56,21 @@ describe('substitutabilityApi', () => {
     expect(data.groups[0].savingPercent).toBe(99.8);
   });
 
+  it('keeps an FDA footnote on the specific product when grouping by dose', async () => {
+    const raw = 'EQ 40MG BASE **Federal Register determination that product was not discontinued or withdrawn for safety or effectiveness reasons**';
+    const original = wire.groups[0];
+    const annotated = { ...original, mem: [
+      original.mem[0], { ...original.mem[1], source_strength: raw },
+    ] };
+    global.fetch = jest.fn(async () => ({
+      ok: true, json: async () => ({ ...wire, groups: [annotated] }),
+    })) as unknown as typeof fetch;
+    const [group] = lookupGroups(await loadSubstitutability(), 'ATORVASTATIN');
+    expect(group.strength).toBe('EQ 40MG BASE');
+    expect(group.members[1]).toMatchObject({ applicationNumber: 'NDA020702', sourceStrength: raw });
+    expect(group.members[0]).not.toHaveProperty('sourceStrength');
+  });
+
   it('carries the acquisition-cost disclaimer through to the parsed meta', async () => {
     const data = await loadSubstitutability();
     expect(data.meta.costDisclaimer).toMatch(/acquire/i);

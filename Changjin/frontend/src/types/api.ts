@@ -133,6 +133,8 @@ export interface ProductEvidence {
 }
 
 export interface PricedMember extends ProductEvidence {
+  /** Original products.txt Strength field when an administrative note follows the dose. */
+  sourceStrength?: string;
   applicationNumber: string;   // e.g. "NDA020702"
   tradeName: string;
   applicant: string;

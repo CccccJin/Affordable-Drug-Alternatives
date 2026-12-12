@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .nadac import BRAND_CLASSES, NADAC_DISCLAIMER, package_count, package_fields
-from .grade import catalogue_payload, te_subgroups
+from .grade import catalogue_payload, orange_strength, te_subgroups
 from .structures import base_moiety
 
 CACHE = Path(__file__).resolve().parent / "cache"
@@ -46,7 +46,7 @@ def build_payload(conn) -> dict:
         for code in sorted(te_subgroups(row["te_code"])):
             if not re.fullmatch(r"AB[0-9]*", code) and not (code == "AA" and row["route"] == "ORAL"):
                 continue
-            key = (row["ingredient"], row["dosage_form"], row["route"], row["strength"], code)
+            key = (row["ingredient"], row["dosage_form"], row["route"], orange_strength(row["strength"]), code)
             if all(key):
                 by_code[key].append(row)
 
@@ -61,6 +61,7 @@ def build_payload(conn) -> dict:
             members.append({
                 "a": r["appl_no"], "no": r["product_no"], "t": r["trade_name"], "m": r["applicant"],
                 "te": r["te_code"],
+                **({"source_strength": r["strength"]} if strength != r["strength"] else {}),
                 # Regulatory status is a poor proxy for "is this the brand":
                 # LEVO-T holds its own NDA but is priced as a generic, so keying
                 # on appl_type would pick it as the Synthroid baseline and

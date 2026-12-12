@@ -363,6 +363,36 @@ def test_explicit_fill_and_concentration(rx, ob, expected):
     assert matches_fill_volume(rx, ob) is expected
 
 
+def test_new_eval_labels_retain_both_original_strength_fields_after_grouping(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from subst_data import build_db, rxnav
+
+    raw = ("10MG **Federal Register determination that product was not discontinued or "
+           "withdrawn for safety or effectiveness reasons**")
+    db = tmp_path / "products.sqlite"
+    backend = rxnav.RxNavREST(tmp_path / "rx.sqlite", offline=True, strict=True)
+    monkeypatch.setattr(rxnav, "get_backend", lambda: backend)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.executescript(build_db.SCHEMA)
+        for cui, app, form, strength in (("1", "NDA000001", "N", raw), ("2", "ANDA000002", "A", "10MG")):
+            conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
+                         "strength,dosage_form,route,mkt_type,te_code,trade_name,appl_type) "
+                         "VALUES (?,'001','X','X',?,'TABLET','ORAL','RX','AB1',?,?)",
+                         (app, strength, "Drug " + cui, form))
+            conn.execute("INSERT INTO ndc_product (ndc9,active_ingredients) VALUES (?,?)",
+                         (cui, json.dumps([{"strength": "10 mg"}])))
+            conn.execute("INSERT INTO map_rxcui_appl VALUES (?, ?, ?, ?, 1, 0)", (cui, cui, app, form))
+            for tty, name in (("DF", "Oral Tablet"), ("SCDC", "X 10 MG")):
+                backend.cache.put(f"{rxnav.RXNAV_BASE}/rxcui/{cui}/related.json?tty={tty}", {
+                    "relatedGroup": {"conceptGroup": [{"tty": tty, "conceptProperties": [{"name": name}]}]}})
+    builder = ES.Builder(db)
+    with closing(builder.conn), closing(backend.cache.conn):
+        positive, = builder.positives()
+        assert (positive.strength_a, positive.strength_b) == (raw, "10MG")
+        assert (positive.rxcui_a, positive.rxcui_b) == ("1", "2")
+
+
 def test_new_eval_labels_respect_the_fill_of_each_concept(tmp_path, monkeypatch):
     import sqlite3
     from subst_data import build_db, rxnav
@@ -542,14 +572,24 @@ def unindexed_products(tmp_path, monkeypatch, request):
                                  dose_forms=("Oral Tablet",), ndc9=("2", "3") if cui == "2" else (cui,))
 
     db = tmp_path / "market.sqlite"
+    dose = "10MG"
+    if getattr(request, "param", "") == "annotated":
+        dose += (" **Federal Register determination that product was not discontinued or "
+                 "withdrawn for safety or effectiveness reasons**")
     with sqlite3.connect(db) as conn:
         conn.executescript(build_db.SCHEMA)
         for cui, app, kind in (("1", "NDA000001", "N"), ("2", "ANDA000002", "A")):
             conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES (?,?)", (cui, app))
             conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
                          "strength,strength_key,dosage_form,route,mkt_type,te_code,trade_name,appl_type) "
-                         "VALUES (?,'001','X','X','10MG','10MG','TABLET','ORAL','RX','AB',?,?)",
-                         (app, "Drug " + cui, kind))
+                         "VALUES (?,'001','X','X',?,?,'TABLET','ORAL','RX','AB',?,?)",
+                         (app, dose if cui == "1" else "10MG", dose if cui == "1" else "10MG",
+                          "Drug " + cui, kind))
+        if getattr(request, "param", "") == "conflict":
+            conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES ('3','ANDA000003')")
+            conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
+                         "strength,strength_key,dosage_form,route,mkt_type,te_code,trade_name,appl_type) "
+                         "VALUES ('ANDA000003','001','X','X','10MG','10MG','TABLET','ORAL','RX','BX','Y','A')")
         if getattr(request, "param", "") == "multiple":
             conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES ('3','ANDA000003')")
             for app, number, dose, code in (("NDA000001", "003", "20MG", "AB"),
@@ -562,7 +602,7 @@ def unindexed_products(tmp_path, monkeypatch, request):
                              (app, number, dose, dose, code, app, "N" if app.startswith("NDA") else "A"))
     pair = dict(split="test", stratum="positive", rxcui_a="1", rxcui_b="2",
                 appl_a="NDA000001", appl_b="ANDA000002", product_a="001", product_b="001",
-                ingredient_a="X", ingredient_b="X", strength_a="10MG", strength_b="10MG",
+                ingredient_a="X", ingredient_b="X", strength_a=dose, strength_b="10MG",
                 note="Drug 1 vs Drug 2")
     labels = tmp_path / "labels.json"
     pairs = [pair, dict(pair, product_a="002")]
@@ -589,6 +629,14 @@ def unindexed_products(tmp_path, monkeypatch, request):
         ev.adj.conn.close()
 
 
+@pytest.mark.parametrize("unindexed_products", ["annotated"], indirect=True)
+def test_fda_footnote_does_not_disqualify_a_label_with_matching_source_fields(unindexed_products):
+    result = unindexed_products.layer2(progress=False)
+    assert result["positives"]["product_evidence"]["supported"] == 1
+    assert result["_verdicts"]["positive"][0]["label_check"] == "cited_pair"
+    assert unindexed_products.end_to_end(progress=False)["top1_correct"] == 1
+
+
 def test_marketed_product_evaluation_does_not_require_a_retrieval_fingerprint(unindexed_products):
     result = unindexed_products.end_to_end(progress=False)
     assert result["queries"] == result["top1_correct"] == 1
@@ -613,6 +661,18 @@ def test_concept_result_alone_does_not_verify_the_labelled_product_pair(unindexe
     assert checks[0]["labelled_products"] == ["NDA000001/001", "ANDA000002/001"]
     assert checks[0]["cited_products"] == checks[0]["labelled_products"]
     assert checks[1]["labelled_products"] == ["NDA000001/002", "ANDA000002/001"]
+
+
+@pytest.mark.parametrize("unindexed_products", ["conflict"], indirect=True)
+def test_evaluation_keeps_conflicting_fda_findings_available_for_manual_review(unindexed_products):
+    result = unindexed_products.layer2(progress=False)
+    assert result["positives"]["product_evidence"]["supported"] == 0
+    first = result["_verdicts"]["positive"][0]
+    assert first["rule"] == "U5"
+    assert first["label_check"] == "other_rule"
+    assert first["candidate_rules"] == {"A1": 1, "B1": 1}
+    assert {(r["rule"], r["b_appl_no"]) for r in first["product_findings"]} == {
+        ("A1", "ANDA000002"), ("B1", "ANDA000003")}
 
 
 @pytest.mark.parametrize("unindexed_products", ["multiple"], indirect=True)
@@ -658,6 +718,16 @@ def test_report_separates_missing_structures_from_label_evidence(unindexed_produ
     assert "| Current records lack a shared AB subgroup | 1 |" in report
     assert "A1" in report
     assert "Every residual" not in report
+
+
+@pytest.mark.parametrize("unindexed_products", ["conflict"], indirect=True)
+def test_report_shows_why_a_concept_pair_requires_specific_product_ids(unindexed_products):
+    report = _report(unindexed_products)
+    assert "Product selection required (`U5`)" in report
+    assert "| `1` / `2` | 2 | `A1` × 1, `B1` × 1 |" in report
+    assert "NDA000001/001" in report
+    assert "ANDA000002/001" in report
+    assert "ANDA000003/001" in report
 
 
 @pytest.mark.parametrize("unindexed_products", ["similar"], indirect=True)

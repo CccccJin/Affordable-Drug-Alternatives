@@ -28,8 +28,9 @@ export const EvidenceList: React.FC<{ group: EquivalenceGroup }> = ({ group }) =
         sx={{ m: 0, pl: 2.5, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12.5 }}
       >
         {group.members.map(member => (
-          <Box component="li" key={productId(member)} sx={{ mb: 0.5 }}>
+          <Box component="li" key={productId(member)} sx={{ mb: 0.5, overflowWrap: 'anywhere' }}>
             {`products.txt : ${productId(member)} · TE_Code = ${member.teCode}`}
+            {member.sourceStrength && ` · Strength = ${member.sourceStrength}`}
             {member.ndc && ` · NDC ${member.ndc} · NADAC effective ${member.effectiveDate}`}
           </Box>
         ))}

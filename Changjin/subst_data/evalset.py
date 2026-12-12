@@ -190,24 +190,24 @@ class Builder:
     # -- positives ---------------------------------------------------------
     def positives(self, target: int = TARGET_POSITIVES) -> list[Pair]:
         """AB-equivalent NDA/ANDA pairs, at most one per equivalence group."""
-        from .grade import equivalent_codes
-        groups = self.conn.execute("""
-            SELECT ingredient, ingredient_key, dosage_form, route, strength
-            FROM ob_product WHERE mkt_type = 'RX' AND te_code LIKE 'AB%'
-            GROUP BY ingredient, ingredient_key, dosage_form, route, strength
-            HAVING SUM(appl_type = 'N') >= 1 AND SUM(appl_type = 'A') >= 1
-        """).fetchall()
-        groups = list(groups)
+        from .grade import equivalent_codes, orange_strength
+        grouped = {}
+        for row in self.conn.execute(
+            "SELECT * FROM ob_product WHERE mkt_type='RX' AND te_code LIKE 'AB%' "
+            "ORDER BY ingredient, dosage_form, route, strength, appl_no, product_no"
+        ):
+            key = (row["ingredient"], row["ingredient_key"], row["dosage_form"],
+                   row["route"], orange_strength(row["strength"]))
+            if all(key):
+                grouped.setdefault(key, []).append(row)
+        groups = [rows for rows in grouped.values() if {r["appl_type"] for r in rows} >= {"N", "A"}]
         self.rng.shuffle(groups)
 
         pairs, seen_ing, dropped = [], {}, 0
-        for g in groups:
+        for rows in groups:
             if len(pairs) >= target:
                 break
-            rows = self.products(
-                "ingredient_key=? AND ingredient=? AND dosage_form=? AND route=? AND strength=? "
-                "AND mkt_type='RX'",
-                (g["ingredient_key"], g["ingredient"], g["dosage_form"], g["route"], g["strength"]))
+            g = rows[0]
             brands = [r for r in rows if r["appl_type"] == "N"]
             gens = [r for r in rows if r["appl_type"] == "A"]
             if not brands or not gens:

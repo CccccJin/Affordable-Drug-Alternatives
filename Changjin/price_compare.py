@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from subst_data.grade import Adjudicator, equivalent_codes  # noqa: E402
+from subst_data.grade import Adjudicator, equivalent_codes, orange_strength  # noqa: E402
 from subst_data.product_costs import product_quotes  # noqa: E402
 from subst_data.nadac import (  # noqa: E402
     BRAND_CLASSES, NADAC_DISCLAIMER, mg_per_pricing_unit,
@@ -203,7 +203,7 @@ class PriceComparator:
         result.ingredient = first["ingredient"]
         result.dosage_form = first["dosage_form"]
         result.route = first["route"]
-        result.strength = first["strength"]
+        result.strength = orange_strength(first["strength"])
 
         priced = [self._quote_product(m) for m in members]
         result.n_priced = sum(1 for p in priced if p.priced)

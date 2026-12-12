@@ -2095,3 +2095,58 @@ test('a saved motion preference also stops repeating background effects after na
   assert.equal(await repeating(), 0);
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
 });
+
+test('an FDA footnote remains visible and downloadable without changing the shared strength or TE codes', async () => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await go('/alternatives?drug=THYRO-TABS%20100%20mcg');
+  await visible(/4 equivalence groups for THYRO-TABS 100 mcg/i);
+  const footnote = 'Federal Register determination that product was not discontinued or withdrawn for safety or effectiveness reasons';
+  const strength = '0.1MG **See current Annual Edition, 1.8 Description of Special Situations, Levothyroxine Sodium';
+  const raw = strength + ' **' + footnote + '**';
+  await byRole('button', /Evidence .*Orange Book records/).first().click();
+  const firstGroup = page.getByRole('listitem').filter({ hasText: 'products.txt' })
+    .filter({ hasText: 'NDA021116/004' }).first();
+  await firstGroup.waitFor();
+  assert.ok((await firstGroup.innerText()).includes(raw));
+  await noOverflow();
+  await byRole('button', /Compare two products/).click();
+  await page.getByLabel('First product').selectOption('NDA021116/004');
+  assert.ok((await byRole('region', 'Selected product record').innerText()).includes(raw));
+  await page.getByLabel('Second product').selectOption('ANDA076187/005');
+  const table = byRole('table', 'Selected products');
+  assert.ok((await table.innerText()).includes(raw));
+  assert.doesNotMatch(await table.innerText(), /Strength \(differs\)/);
+  await noOverflow();
+  const evidence = await download(/Download evidence/);
+  assert.equal(evidence.first.strength, strength);
+  assert.equal(evidence.first.sourceStrength, raw);
+  assert.equal(evidence.first.teCode, 'AB1,AB2,AB3,AB4');
+  assert.equal(evidence.second.strength, strength);
+  assert.ok(!('sourceStrength' in evidence.second));
+  assert.equal(evidence.result.rule, 'A1');
+  assert.equal(evidence.result.changePercent, null);
+});
+
+test('the batch review preserves the exact annotated field when comparing two releases', async () => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await go('/alternatives?view=review');
+  await byRole('textbox', 'FDA product IDs').fill('NDA021116/004\nANDA076187/005');
+  await byRole('button', 'Review IDs').click();
+  const before = await download('Download review');
+  const strength = '0.1MG **See current Annual Edition, 1.8 Description of Special Situations, Levothyroxine Sodium';
+  assert.equal(before.records[0].current.strength, strength +
+    ' **Federal Register determination that product was not discontinued or withdrawn for safety or effectiveness reasons**');
+  assert.equal(before.records[1].current.strength, strength);
+  before.records[0].current.strength = strength;
+  before.snapshot = '0000000000000000';
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'review.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(before)),
+  });
+  await visible(/0000000000000000/);
+  await byRole('button', 'Review IDs').click();
+  await visible('Changed');
+  const after = await download('Download review');
+  assert.deepEqual(after.records[0].changed, ['strength']);
+  assert.equal(after.records[1].status, 'Unchanged');
+  await noOverflow();
+});
