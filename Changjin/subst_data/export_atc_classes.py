@@ -94,16 +94,17 @@ def ingredient_acquisition_costs(conn) -> dict[str, dict]:
 
     Same rule the spread plot uses: a price per tablet and a price per
     millilitre are not comparable, so each ingredient reports the unit carrying
-    the most surveyed products.
+    the most surveyed packages. Several packages can identify the same FDA product.
     """
-    by_unit: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    by_unit = defaultdict(lambda: defaultdict(dict))
     from subst_data.product_costs import product_quotes
 
     names = {(r["appl_no"], r["product_no"]): r["ingredient"]
              for r in conn.execute("SELECT appl_no, product_no, ingredient FROM ob_product")}
     for key, rows in product_quotes(conn).items():
         for row in rows:
-            by_unit[names[key]][row["pricing_unit"]].append(row["acquisition_cost"])
+            quotes = by_unit[names[key]][row["pricing_unit"]]
+            quotes[row["ndc11"]] = (key, row["acquisition_cost"])
 
     out: dict[str, dict] = {}
     for ingredient, units in by_unit.items():
@@ -112,14 +113,14 @@ def ingredient_acquisition_costs(conn) -> dict[str, dict]:
         # an ingredient with one price of each that put a per-millilitre figure
         # in as an oral product's range. The tie-break is arbitrary either way;
         # what matters is that it is fixed and that the two units never pool.
-        unit, prices = min(units.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-        if not prices:
-            continue
+        unit, quotes = min(units.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        prices = [amount for _, amount in quotes.values()]
         out[ingredient] = {
             "lo": round(min(prices), 5),
             "hi": round(max(prices), 5),
             "u": unit,
-            "n": len(prices),
+            "n": len(quotes),  # Historical wire field counts packages.
+            "product_count": len({key for key, _ in quotes.values()}),
         }
     return out
 
@@ -155,8 +156,7 @@ def build(atc_path: Path | None = None, db_path: Path | None = None,
             entry = {"i": ingredient}
             priced = prices.get(ingredient)
             if priced:
-                entry.update(lo=priced["lo"], hi=priced["hi"],
-                             u=priced["u"], n=priced["n"])
+                entry.update(priced)
             mem.append(entry)
             name_index[ingredient.upper()].append(len(groups))
         groups.append({

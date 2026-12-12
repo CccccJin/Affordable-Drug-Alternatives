@@ -10,8 +10,10 @@ import csv
 import hashlib
 import json
 import re
+import sqlite3
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
+from contextlib import closing
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -22,11 +24,50 @@ sys.path.insert(0, str(ROOT))
 from evaluate import Evaluator  # noqa: E402
 from subst_data.grade import Adjudicator  # noqa: E402
 from subst_data.ndcutil import normalize_appl_no, normalize_ndc11  # noqa: E402
+from subst_data.product_costs import product_quotes  # noqa: E402
 from subst_data.rxnav import RxNavREST  # noqa: E402
 
 CACHE = ROOT / "subst_data/cache"
 DATA = ROOT / "frontend/public/data"
 MANIFEST = "d2c89def18eb008d4b658e32cf1f27a4dd37f4c236ee313c9c853e05e6b6bc6d"
+
+
+def atc_ranges(wanted, survey):
+    """Recount by FDA ID and NDC separately. Verify the range in just one unit."""
+    data = json.loads((DATA / "atc_classes.json").read_bytes(), parse_float=Decimal)
+    if data["meta"]["sources"]["nadac"]["date"].replace("-", "") != survey:
+        raise ValueError("ATC uses a different survey")
+    by_ingredient = defaultdict(lambda: defaultdict(set))
+    with closing(sqlite3.connect(f"file:{CACHE}/substitutability.sqlite?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        ingredients = {(r[0], r[1]): r[2] for r in db.execute(
+            "SELECT appl_no,product_no,ingredient FROM ob_product")}
+        for product, quotes in product_quotes(db).items():
+            for q in quotes:
+                by_ingredient[ingredients[product]][q["pricing_unit"]].add((
+                    q["ndc11"], product, q["effective_date"], Decimal(str(q["acquisition_cost"]))))
+    priced = set()
+    for group in data["groups"]:
+        for member in group["mem"]:
+            name = member["i"]
+            options = by_ingredient[name]
+            if not options:
+                if member.keys() != {"i"}:
+                    raise ValueError(f"Unexpected ATC evidence for {name}")
+                continue
+            unit = min(options, key=lambda u: (-len(options[u]), u))
+            quotes = options[unit]
+            amounts = [q[3] for q in quotes]
+            counts = len(quotes), len({q[1] for q in quotes})
+            if (member["u"], member["lo"], member["hi"], member["n"], member["product_count"]) != (
+                    unit, min(amounts), max(amounts), *counts):
+                raise ValueError(f"Incorrect ATC range or count for {name}")
+            priced.add(name)
+            for ndc, product, effective, amount in quotes:
+                identity = (*product, effective, unit, amount)
+                if wanted.setdefault(ndc, identity) != identity:
+                    raise ValueError(f"Conflicting ATC evidence for {ndc}")
+    print("Distinct ingredients with checked ATC ranges", len(priced))
 
 
 def packages():
@@ -48,6 +89,9 @@ def packages():
                     identity = member["a"], member["no"], quote["date"], quote["u"], quote["p"]
                     if not key or wanted.setdefault(key, identity) != identity:
                         raise ValueError(f"Missing or shared package number {key}")
+
+    print("Unique packages selectable by FDA ID", len(wanted))
+    atc_ranges(wanted, survey)
 
     def active(item):
         return ((item.get("marketing_start_date") or "00010101") <= survey

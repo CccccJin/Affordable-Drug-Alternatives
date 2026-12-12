@@ -196,6 +196,18 @@ const reachable = new Set([...ingredients].flatMap(n => lookupAtcClasses(atc, n)
 const direct = atc.classes.filter(c => lookupAtcClasses(atc, c.code).some(hit => hit.code === c.code))
 console.log('ATC', {classes: atc.classes.length, reachableViaOrangeBook: reachable.size, direct: direct.length})
 assert.equal(direct.length, atc.classes.length)
+for (const group of atc.classes) {
+  assert.equal(group.pricedMembers, group.members.filter(m => m.surveyedPackages).length)
+  for (const m of group.members) {
+    if (m.acquisitionCostLow === null) {
+      assert.deepEqual([m.acquisitionCostHigh, m.pricingUnit, m.surveyedProducts, m.surveyedPackages],
+        [null, null, 0, 0])
+    } else {
+      assert.ok(m.surveyedPackages >= m.surveyedProducts && m.surveyedProducts > 0)
+      assert.ok(m.pricingUnit && m.acquisitionCostHigh >= m.acquisitionCostLow && m.acquisitionCostLow > 0)
+    }
+  }
+}
 
 const compounds = await json('compounds.json')
 const {fingerprints} = await json('metadata.json')

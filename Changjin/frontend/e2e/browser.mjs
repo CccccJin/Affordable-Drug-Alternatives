@@ -847,3 +847,26 @@ test('second-product choices separate matching presentations and preserve differ
     await noOverflow();
   }
 });
+
+test('a phone ATC class keeps the ingredient, package range and separate product count together', async () => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await go('/alternatives?view=atc&drug=C10AA');
+  await byRole('button', /C10AA.*inhibitors/i).click();
+  await visible('ATORVASTATIN CALCIUM');
+  const list = byRole('list', /Substances in C10AA/);
+  assert.equal(await list.count(), 1);
+  const current = (await dataset('atc_classes.json')).groups.find(group => group.c === 'C10AA');
+  const rows = list.getByRole('listitem');
+  assert.equal(await rows.count(), current.mem.length);
+  const member = current.mem.find(m => m.i === 'ATORVASTATIN CALCIUM');
+  const row = await rows.filter({ hasText: member.i }).innerText();
+  assert.ok(member.n > member.product_count);
+  assert.ok(row.includes(member.product_count + ' products') && row.includes(member.n + ' packages'));
+  assert.ok(row.includes(member.u) && row.includes('$' + member.lo.toFixed(5)));
+  const missing = current.mem.find(m => m.lo == null);
+  assert.match(await rows.filter({ hasText: missing.i }).innerText(), /NADAC unavailable/);
+  assert.match(await body(), /may not substitute based on this class alone/i);
+  assert.doesNotMatch(await body(), /Compare two products|\d+(\.\d+)?%/i);
+  assert.ok(await rows.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)));
+  await noOverflow();
+});

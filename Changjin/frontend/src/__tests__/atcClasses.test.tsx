@@ -29,28 +29,12 @@ const statins: AtcClass = {
   ],
 };
 
-/**
- * The catalogue as the payload actually carries it. The panel's two safety
- * claims live in `grade.py` now, so a test that renders without them is
- * testing a payload no deploy produces.
- */
-const C2_RULES = {
-  C2: {
-    grade: 'C',
-    action:
-      'Moving between them is a decision only a prescriber can make: a '
-      + 'therapeutic interchange, not a substitution.',
-    meaning:
-      'A different drug of the same chemical subgroup. This is a '
-      + 'classification, not an FDA equivalence finding: members differ in '
-      + 'potency and dosing and may not be substituted for one another.',
-  },
-};
+const C2_RULES = { C2: C2_FALLBACK };
 
 describe('the panel leads with what cannot be done', () => {
   it('states the prohibition before naming the class', () => {
     render(<AtcClassPanel classes={[statins]} queryName="LIPITOR" rule="C2" rules={{}} />);
-    const prohibition = screen.getByText('A pharmacist may not substitute between these.');
+    const prohibition = screen.getByText(/may not substitute based on this class alone/i);
     const className = screen.getByText('HMG CoA reductase inhibitors');
     expect(prohibition.compareDocumentPosition(className))
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -61,9 +45,9 @@ describe('the panel leads with what cannot be done', () => {
     expect(screen.getByText(/not an FDA equivalence finding/)).toBeInTheDocument();
   });
 
-  it('names the prescriber as the only route', () => {
+  it('directs the reader to a prescriber', () => {
     render(<AtcClassPanel classes={[statins]} queryName="LIPITOR" rule="C2" rules={C2_RULES} />);
-    expect(screen.getByText(/only a prescriber can make/)).toBeInTheDocument();
+    expect(screen.getByText(/ask a prescriber to assess/i)).toBeInTheDocument();
   });
 
   it('renders nothing at all when the drug is in no class', () => {
@@ -90,9 +74,10 @@ describe('it names the rule it is showing', () => {
 
   it('states the action the catalogue gives that rule, not one of its own', () => {
     render(
-      <AtcClassPanel classes={[statins]} queryName="LIPITOR" rule="C2" rules={rules} />,
+      <AtcClassPanel classes={[statins]} queryName="LIPITOR" rule="C2"
+        rules={{ C2: { ...rules.C2, action: 'Specific action from the current export.' } }} />,
     );
-    expect(screen.getByText(/therapeutic interchange, not a substitution/i)).toBeInTheDocument();
+    expect(screen.getByText(/specific action from the current export/i)).toBeInTheDocument();
   });
 
   it('states what the catalogue says the rule means, not its own wording', () => {
@@ -149,7 +134,7 @@ describe('it names the rule it is showing', () => {
       />,
     );
     expect(container.textContent).toMatch(/not an FDA equivalence finding/);
-    expect(container.textContent).toMatch(/only a prescriber can make/);
+    expect(container.textContent).toMatch(/ask a prescriber to assess any therapeutic interchange/i);
     expect(container.textContent).not.toMatch(/undefined/);
   });
 
@@ -180,7 +165,7 @@ describe('the claims it must not make', () => {
     const text = container.textContent || '';
     expect(text).not.toMatch(/\d\s*%/);
     expect(text).not.toMatch(/\bsaves?\b|\bsavings?\b/i);
-    expect(text).toMatch(/nor?t? that a cheaper one is a reasonable choice|cheaper one is a reasonable choice/i);
+    expect(text).toMatch(/cost alone cannot establish/i);
   });
 
   it('never uses the success colour that means "can substitute" elsewhere', () => {
@@ -234,7 +219,7 @@ describe('finding a class from a name', () => {
       },
     },
     groups: [{ c: 'C10AA', n: 'HMG CoA reductase inhibitors', np: 1,
-               mem: [{ i: 'ATORVASTATIN CALCIUM', lo: 0.037, hi: 19.11, u: 'EA', n: 2 }] }],
+               mem: [{ i: 'ATORVASTATIN CALCIUM', lo: 0.037, hi: 19.11, u: 'EA', n: 3, product_count: 2 }] }],
     name_index: { 'ATORVASTATIN CALCIUM': [0] },
   };
 
@@ -248,6 +233,12 @@ describe('finding a class from a name', () => {
   it('matches the exact Orange Book ingredient spelling', async () => {
     const data = await loadAtcClasses();
     expect(lookupAtcClasses(data, 'ATORVASTATIN CALCIUM')).toHaveLength(1);
+  });
+
+  it('distinguishes the number of FDA products and the number of NADAC packages', async () => {
+    const data = await loadAtcClasses();
+    const [group] = lookupAtcClasses(data, 'C10AA');
+    expect(group.members[0]).toMatchObject({ surveyedProducts: 2, surveyedPackages: 3 });
   });
 
   it('reaches the class from the base moiety alone', async () => {

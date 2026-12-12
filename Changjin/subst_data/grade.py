@@ -182,11 +182,10 @@ RULE_CATALOGUE = _catalogue(
          "bioavailability, so a prescriber must confirm the dose conversion."),
     Rule("C2", "C",
          "same WHO ATC level-4 chemical subgroup, different substance",
-         "Moving between them is a decision only a prescriber can make: a "
-         "therapeutic interchange, not a substitution.",
-         "A different drug of the same chemical subgroup. This is a "
-         "classification, not an FDA equivalence finding: members differ in "
-         "potency and dosing and may not be substituted for one another."),
+         "Ask a prescriber to assess any therapeutic interchange and review the dose.",
+         "A shared WHO ATC subgroup is not an FDA equivalence finding. "
+         "Members may differ in potency and dosing and may not be substituted "
+         "on this basis alone."),
     Rule("D1", "D", "no equivalence or therapeutic-class relationship found",
          _ACTION["D"],
          "Different ingredients and unrelated ATC classes."),

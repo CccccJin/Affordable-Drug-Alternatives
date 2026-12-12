@@ -19,7 +19,7 @@ import type { AtcClass, AtcData, AtcMember, RuleEntry } from '../../types/api';
 
 interface WireMember {
   i: string;
-  lo?: number; hi?: number; u?: string; n?: number;
+  lo?: number; hi?: number; u?: string; n?: number; product_count?: number;
 }
 interface WireGroup { c: string; n: string; np: number; mem: WireMember[] }
 interface WirePayload {
@@ -41,7 +41,8 @@ const expandMember = (m: WireMember): AtcMember => ({
   acquisitionCostLow: m.lo ?? null,
   acquisitionCostHigh: m.hi ?? null,
   pricingUnit: m.u ?? null,
-  surveyedProducts: m.n ?? 0,
+  surveyedProducts: m.product_count ?? 0,
+  surveyedPackages: m.n ?? 0,
 });
 
 const expandGroup = (g: WireGroup): AtcClass => ({

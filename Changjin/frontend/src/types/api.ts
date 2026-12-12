@@ -281,6 +281,7 @@ export interface AtcMember {
   acquisitionCostHigh: number | null;
   pricingUnit: string | null;
   surveyedProducts: number;
+  surveyedPackages?: number;
 }
 
 /**

@@ -120,6 +120,17 @@ class TestWhatIsExported:
 
 
 class TestPrices:
+    def test_survey_counts_keep_additional_packages_distinct_from_products(self, atc_pkl, priced_db):
+        with sqlite3.connect(priced_db) as conn:
+            conn.execute("INSERT INTO ndc_package VALUES ('N102','N1','2020-01-01','9999-12-31')")
+            conn.execute("INSERT INTO nadac_acquisition_cost (ndc9,ndc11,classification,effective_date,"
+                         "acquisition_cost,pricing_unit) VALUES ('N1','N102','G','2026-10-01',22,'EA')")
+        group = next(g for g in build(atc_pkl, priced_db)["groups"] if g["c"] == "C10AA")
+        member = next(m for m in group["mem"] if m["i"] == "ATORVASTATIN CALCIUM")
+        assert member["n"] == 3
+        assert member["product_count"] == 2
+        assert member["hi"] == 22
+
     def test_reports_a_range_per_ingredient(self, atc_pkl, priced_db):
         payload = build(atc_pkl, priced_db)
         statins = next(g for g in payload["groups"] if g["c"] == "C10AA")
@@ -199,6 +210,9 @@ class TestTheOmissionsThatMakeThisSafe:
         meaning = payload["meta"]["rules"]["C2"]["meaning"].lower()
         assert "not an fda equivalence finding" in meaning
         assert "may not be substituted" in meaning
+        assert "on this basis alone" in meaning
+        action = payload["meta"]["rules"]["C2"]["action"].lower()
+        assert "prescriber" in action and "only a prescriber" not in action
 
 
 def test_the_committed_export_matches_what_build_produces():
