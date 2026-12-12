@@ -22,6 +22,7 @@ import type {
   PostProcessingResult,
   PropertyFilters,
 } from '../../types/api';
+import { filterProblem } from '../search/propertyFilters';
 import { readSnapshotJson } from './release.ts';
 import { InvalidSmilesError, rdkitService } from '../rdkit/rdkitService';
 import {
@@ -538,15 +539,27 @@ export class StaticSearchApi {
    * "nothing matched, the best was 0.31, try lowering the threshold".
    */
   static async search(request: SearchRequest): Promise<SearchResponse> {
+    const problem = filterProblem(request.filters);
+    if (problem) throw new RangeError(problem);
     const threshold = request.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
     const maxResults = request.max_results ?? 50;
+    if (!request.smiles.trim()) throw new RangeError('Enter a SMILES string or compound name.');
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+      throw new RangeError('The similarity threshold must be between 0 and 1.');
+    }
+    if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 1000) {
+      throw new RangeError('The result limit must be a whole number from 1 to 1,000.');
+    }
+    if (request.metric !== undefined && request.metric !== 'tanimoto') {
+      throw new RangeError('This site supports only Tanimoto similarity.');
+    }
 
     // A filter compares against a descriptor, and descriptors now arrive in
     // their own file. Without this the filters would see null everywhere,
     // keep every compound, and report that nothing had been filtered.
     if (hasActiveFilter(request.filters)) await loadDescriptors();
 
-    const { compounds, scores, corpus } = await scoreAgainstCorpus(request.smiles, request.structureOnly);
+    const { compounds, scores, corpus } = await scoreAgainstCorpus(request.smiles.trim(), request.structureOnly);
 
     let bestSimilarity = 0;
     const kept: { compound: Compound; row: number }[] = [];

@@ -22,7 +22,7 @@ import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
 import ScienceIcon from '@mui/icons-material/ScienceOutlined';
 import type { SearchResponse, Compound } from '../../types/api';
 import { CompoundCard } from './CompoundCard';
-import { useSubstitutabilitySummaries } from '../../hooks/useSubstitutabilitySummaries';
+import type { SubstitutabilitySummary } from '../../hooks/useSubstitutabilitySummaries';
 import { useCorpusProgress } from '../../hooks/useCorpusProgress';
 import { ExportDialog } from '../export/ExportDialog';
 
@@ -31,10 +31,12 @@ interface ResultsListProps {
   isLoading: boolean;
   onViewDetails?: (compound: Compound) => void;
   currentPage?: number;
-  totalPages?: number;
+  onlyIndexed?: boolean;
+  summaries?: ReadonlyMap<string, SubstitutabilitySummary>;
   onPageChange?: (page: number) => void;
   onSortChange?: (sortBy: string) => void;
   sortBy?: string;
+  sortStatus?: React.ReactNode;
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
 }
@@ -69,9 +71,12 @@ export const ResultsList: React.FC<ResultsListProps> = ({
   isLoading,
   onViewDetails,
   currentPage = 1,
+  onlyIndexed = false,
+  summaries,
   onPageChange,
   onSortChange,
   sortBy = 'similarity',
+  sortStatus,
   searchQuery = '',
   onSearchQueryChange,
 }) => {
@@ -79,13 +84,8 @@ export const ResultsList: React.FC<ResultsListProps> = ({
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   // null means "export everything on screen"; a compound means just that one.
   const [exportSubject, setExportSubject] = useState<Compound | null>(null);
-  const [onlyIndexed, setOnlyIndexed] = useState(false);
-
-  const shown = results?.results ?? [];
-  const summaries = useSubstitutabilitySummaries(shown);
+  const visible = results?.results ?? [];
   const corpusProgress = useCorpusProgress();
-  const withData = shown.filter(c => summaries.has(c.chembl_id));
-  const visible = onlyIndexed ? withData : shown;
 
   const pageCount = Math.ceil(visible.length / 20);
   const page = Math.min(currentPage, Math.max(1, pageCount));
@@ -98,16 +98,17 @@ export const ResultsList: React.FC<ResultsListProps> = ({
   // Loading state — skeleton grid keeps layout stable
   if (isLoading) {
     return (
-      <Box aria-busy="true" aria-live="polite">
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+      <Box aria-busy="true">
+        <Typography role="status" variant="body2" color="text.secondary" sx={{ mb: 3 }}>
           {corpusProgress
             ? `Downloading the compound library — ${formatBytes(corpusProgress.loaded)}${
                 corpusProgress.total ? ` of ${formatBytes(corpusProgress.total)}` : ''
-              }. This happens once; later searches reuse it.`
+              }. Other searches in this tab reuse the library.`
             : 'Searching compounds… this may take a few moments.'}
         </Typography>
         {corpusProgress && corpusProgress.total > 0 && (
           <LinearProgress
+            aria-label="Compound library download"
             variant="determinate"
             value={Math.min(100, (corpusProgress.loaded / corpusProgress.total) * 100)}
             sx={{ mb: 3, height: 4, borderRadius: 2 }}
@@ -122,8 +123,14 @@ export const ResultsList: React.FC<ResultsListProps> = ({
     );
   }
 
+  const excluded = results?.post_processed?.filtered_out.length ?? 0;
+  const exclusionSummary =
+    excluded === 1
+      ? '1 structural match was excluded by the property filters.'
+      : excluded + ' structural matches were excluded by the property filters.';
+
   // No results state
-  if (!results || results.count === 0) {
+  if (!results || (!searchQuery && !onlyIndexed && results.count === 0)) {
     return (
       <Box
         sx={{
@@ -151,21 +158,22 @@ export const ResultsList: React.FC<ResultsListProps> = ({
           <ScienceIcon sx={{ fontSize: 34 }} />
         </Box>
         <Typography variant="h5" component="h2" gutterBottom>
-          {searchQuery ? 'No matches in these results' : 'No compounds found'}
+          No compounds found
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420 }}>
-          {results?.best_similarity != null && results.threshold != null ? (
+          {excluded > 0 ? (
+            (excluded > 1 ? 'All ' : '') + exclusionSummary
+          ) : results?.best_similarity != null &&
+            results.threshold != null &&
+            results.best_similarity < results.threshold ? (
             <>
-              Nothing in the demo corpus reaches the{' '}
-              {results.threshold.toFixed(2)} Tanimoto threshold. The closest is{' '}
-              <strong>{results.best_similarity.toFixed(3)}</strong> — the query is
-              genuinely unlike anything in the subset, rather than mismatched.
+              Nothing in the demo corpus reaches the {results.threshold.toFixed(2)} Tanimoto
+              threshold. The closest is <strong>{results.best_similarity.toFixed(3)}</strong>.
             </>
           ) : (
             'Try another name or relax the property filters.'
           )}
         </Typography>
-        {searchQuery && <Button sx={{ mt: 2 }} onClick={() => onSearchQueryChange?.('')}>Clear result filter</Button>}
       </Box>
     );
   }
@@ -193,7 +201,8 @@ export const ResultsList: React.FC<ResultsListProps> = ({
         <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
           <TextField
             size="small"
-            placeholder="Filter results…"
+            placeholder="Name, ID or SMILES"
+            helperText="SMILES are case-sensitive."
             value={searchQuery}
             onChange={handleSearchQueryChange}
             // `inputProps`, not `aria-label` on the TextField: the latter lands
@@ -201,6 +210,8 @@ export const ResultsList: React.FC<ResultsListProps> = ({
             // field still announced as blank. Verified against the rendered DOM.
             inputProps={{
               'aria-label': 'Filter these results by name, ChEMBL id or SMILES',
+              spellCheck: false,
+              autoCapitalize: 'none',
             }}
             InputProps={{
               startAdornment: (
@@ -218,7 +229,7 @@ export const ResultsList: React.FC<ResultsListProps> = ({
               value={sortBy}
               labelId="sort-results"
               label="Sort by"
-              onChange={(event) => onSortChange?.(event.target.value)}
+              onChange={event => onSortChange?.(event.target.value)}
             >
               <MenuItem value="similarity">Similarity (high to low)</MenuItem>
               <MenuItem value="name">Compound name</MenuItem>
@@ -228,6 +239,7 @@ export const ResultsList: React.FC<ResultsListProps> = ({
 
           <Button
             variant="outlined"
+            disabled={visible.length === 0}
             startIcon={<DownloadIcon />}
             onClick={() => {
               setExportSubject(null);
@@ -240,18 +252,19 @@ export const ResultsList: React.FC<ResultsListProps> = ({
         </Box>
       </Box>
 
-      {(withData.length > 0 || onlyIndexed) && (
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5,
-          px: 2, py: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, mb: 3 }}>
-          <Typography variant="body2" sx={{ flex: '1 1 280px' }}>
-            <strong>{withData.length}</strong> of {shown.length} compound names also appear in the FDA indexes.
-            {' '}Name matches do not establish equivalence. Select two products to check their FDA records.
-          </Typography>
-          <Button size="small" variant="outlined" aria-pressed={onlyIndexed}
-            onClick={() => { setOnlyIndexed(v => !v); onPageChange?.(1); }}>
-            {onlyIndexed ? 'Show all results' : 'Only names in FDA indexes'}
-          </Button>
-        </Box>
+      {sortStatus}
+      {visible.length === 0 && (
+        <Alert
+          severity="info"
+          role="status"
+          action={
+            searchQuery ? (
+              <Button onClick={() => onSearchQueryChange?.('')}>Clear result filter</Button>
+            ) : undefined
+          }
+        >
+          No matches in these results
+        </Alert>
       )}
 
       {/* Results Grid */}
@@ -264,9 +277,9 @@ export const ResultsList: React.FC<ResultsListProps> = ({
           >
             <CompoundCard
               compound={compound}
-              substitutability={summaries.get(compound.chembl_id)}
+              substitutability={summaries?.get(compound.chembl_id)}
               onViewDetails={onViewDetails}
-              onExport={(subject) => {
+              onExport={subject => {
                 setExportSubject(subject);
                 setExportDialogOpen(true);
               }}
@@ -290,26 +303,9 @@ export const ResultsList: React.FC<ResultsListProps> = ({
       )}
 
       {/* Post-processing Info */}
-      {results.post_processed && results.post_processed.filtered_out.length > 0 && (
+      {excluded > 0 && (
         <Alert severity="info" sx={{ mt: 4 }}>
-          <Typography variant="body2">
-            {results.post_processed.clusters.length > 0 && (
-              <>
-                These results fall into{' '}
-                <strong>{results.post_processed.clusters.length}</strong> structural
-                cluster{results.post_processed.clusters.length === 1 ? '' : 's'}{' '}
-                (Taylor&ndash;Butina, Tanimoto &ge;{' '}
-                {results.post_processed.clusters[0].similarity_threshold}).{' '}
-              </>
-            )}
-            {results.post_processed.filtered_out.length > 0
-              ? `${results.post_processed.filtered_out.length} compound${
-                  results.post_processed.filtered_out.length === 1 ? '' : 's'
-                } matched structurally but were removed by the property filters — ` +
-                `for example ${results.post_processed.filtered_out[0].chembl_id}: ` +
-                `${results.post_processed.filtered_out[0].reason}.`
-              : 'No compound was removed by the property filters.'}
-          </Typography>
+          <Typography variant="body2">{exclusionSummary}</Typography>
         </Alert>
       )}
 

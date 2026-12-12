@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
+  Box, Button, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   Table, TableBody, TableCell, TableRow, Typography,
 } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { Compound } from '../../types/api';
+import { DescriptorStatus } from '../common/DescriptorStatus';
 import { useDescriptors } from '../../hooks/useDescriptors';
 import { toggleFavorite, useFavorites } from '../../hooks/useFavorites';
 import { withLoadedDescriptors } from '../../services/api/staticSearchApi';
@@ -59,9 +60,8 @@ export const CompoundDetails = ({ compound, open, onClose }: CompoundDetailsProp
             </Typography>
           </Box>
           <Box sx={{ minWidth: 0 }}>
-            <Typography variant="h6">Molecular properties</Typography>
-            {descriptors.error ? <Alert severity="warning">Properties unavailable. {descriptors.error}</Alert>
-              : !descriptors.ready ? <Typography role="status">Loading molecular properties…</Typography>
+            <Typography variant="h6" component="h3">Molecular properties</Typography>
+            {!descriptors.ready ? <DescriptorStatus request={descriptors} />
                 : <Table size="small" aria-label="Molecular properties">
                   <TableBody>
                     {properties.map(([name, value]) => <TableRow key={name}>

@@ -1,24 +1,80 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { queryOptions } from '@tanstack/react-query';
 import { DEFAULT_SIMILARITY_THRESHOLD, StaticSearchApi } from '../services/api/staticSearchApi';
+import { properties, readFilters } from '../services/search/propertyFilters';
 import type { PropertyFilters } from '../types/api';
 
 declare const __CORPUS_VERSION__: string;
 const version = typeof __CORPUS_VERSION__ === 'string' ? __CORPUS_VERSION__ : 'test';
 type InputType = 'name' | 'smiles';
 
-export const readFilters = (params: URLSearchParams): PropertyFilters => {
-  const filters: PropertyFilters = {};
-  params.forEach((value, key) => {
-    if (/^(molWeight|logp|hbd|hba|psa|rtb)(Min|Max)$/.test(key) &&
-        value.trim() && Number.isFinite(Number(value))) {
-      filters[key as keyof PropertyFilters] = Number(value);
-    }
-  });
-  return filters;
-};
+export { readFilters };
+
+const parameterNames = new Set([
+  'query',
+  'type',
+  'ai',
+  ...properties.flatMap(p => [p.minimum, p.maximum]),
+]);
+
+export interface StructureSearch {
+  query: string;
+  searchType: InputType;
+  filters: PropertyFilters;
+}
+type SearchLink =
+  | { error: string; title: string; action?: { label: string; params: URLSearchParams } }
+  | StructureSearch;
+
+/** An incomplete or ambiguous link must not start a different search. */
+export function readSearchLink(params: URLSearchParams): SearchLink {
+  const query = params.get('query')?.trim();
+  const searchType = params.get('type') ?? 'name';
+  const mode = params.get('ai') ?? 'false';
+  if (
+    !query ||
+    ['query', 'type', 'ai'].some(k => params.getAll(k).length > 1) ||
+    !['true', 'false'].includes(mode) ||
+    (searchType !== 'name' && searchType !== 'smiles') ||
+    [...params.keys()].some(k => !parameterNames.has(k))
+  ) {
+    return {
+      title: 'Check the search link',
+      error:
+        'Enter one compound name, ChEMBL ID or SMILES string. The link has a missing, repeated or unsupported setting.',
+    };
+  }
+  let filters: PropertyFilters;
+  try {
+    filters = readFilters(params);
+  } catch (reason) {
+    return {
+      title: 'Check the property filters',
+      error: reason instanceof Error ? reason.message : 'Invalid property limits.',
+      action: {
+        label: 'Search without property filters',
+        params: searchParamsFor(query, searchType, mode === 'true'),
+      },
+    };
+  }
+  if (mode === 'true') {
+    return {
+      title: 'ChemBERTa search is not available on this site',
+      error:
+        'You can run a Morgan fingerprint search in this browser using the same input and filters.',
+      action: {
+        label: 'Run a structural search',
+        params: searchParamsFor(query, searchType, false, filters),
+      },
+    };
+  }
+  return { query, searchType, filters };
+}
 
 export const searchParamsFor = (
-  query: string, type: InputType, ai: boolean, filters: PropertyFilters = {},
+  query: string,
+  type: InputType,
+  ai: boolean,
+  filters: PropertyFilters = {}
 ) => {
   const params = new URLSearchParams({ query: query.trim(), type, ai: String(ai) });
   for (const [key, value] of Object.entries(filters)) {
@@ -29,7 +85,10 @@ export const searchParamsFor = (
 
 /** One exact cache identity for the form, history, and deep-linked results. */
 export const compoundQuery = (
-  query: string, type: InputType, ai: boolean, filters: PropertyFilters = {},
+  query: string,
+  type: InputType,
+  ai: boolean,
+  filters: PropertyFilters = {}
 ) => {
   const text = query.trim();
   return queryOptions({
@@ -39,26 +98,16 @@ export const compoundQuery = (
     retry: false,
     queryFn: async () => {
       if (ai) return StaticSearchApi.searchAI();
-      const smiles = type === 'name'
-        ? (await StaticSearchApi.resolveName({ name: text })).smiles
-        : text;
+      const smiles =
+        type === 'name' ? (await StaticSearchApi.resolveName({ name: text })).smiles : text;
       return StaticSearchApi.search({
-        smiles, structureOnly: true, filters,
+        smiles,
+        structureOnly: true,
+        filters,
         threshold: DEFAULT_SIMILARITY_THRESHOLD,
         max_results: 50,
         enable_post_processing: true,
       });
     },
   });
-};
-
-export const useCompoundSearch = () => {
-  const client = useQueryClient();
-  const search = useMutation({
-    mutationFn: (params: URLSearchParams) => client.fetchQuery(compoundQuery(
-      params.get('query') ?? '', params.get('type') === 'smiles' ? 'smiles' : 'name',
-      params.get('ai') === 'true', readFilters(params),
-    )),
-  });
-  return { run: search.mutateAsync, isLoading: search.isPending };
 };

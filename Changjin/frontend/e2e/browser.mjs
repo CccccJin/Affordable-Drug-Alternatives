@@ -374,6 +374,8 @@ test('a direct structure search starts at the input and skips the interactive in
   assert.equal(await page.getByRole('navigation', { name: 'Introduction chapters' }).count(), 0);
   assert.equal(await page.getByRole('navigation', { name: 'Main' }).locator('[aria-current=page]').count(), 1);
   assert.match(await page.title(), /compound|structure/i);
+  await page.getByText('How search works', { exact: true }).click();
+  await visible(/Morgan\/Tanimoto.*not medical advice/i);
   await noOverflow();
 });
 
@@ -869,4 +871,301 @@ test('a phone ATC class keeps the ingredient, package range and separate product
   assert.doesNotMatch(await body(), /Compare two products|\d+(\.\d+)?%/i);
   assert.ok(await rows.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)));
   await noOverflow();
+});
+
+test('a pending structure search shows progress and cannot take the visitor away from FDA lookup', async () => {
+  let ready, release;
+  const started = new Promise(resolve => { ready = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/data/compounds.json*', async route => {
+    ready();
+    await gate;
+    await route.continue();
+  });
+  await go('/search');
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Search compounds').click();
+  try {
+    await started;
+    assert.match(page.url(), /#\/results\?query=Aspirin/);
+    const progress = page.getByRole('status').filter({ hasText: /compound library|searching compounds/i });
+    await progress.waitFor();
+    await byRole('link', 'FDA lookup').click();
+    await byRole('heading', 'FDA product lookup').waitFor();
+  } finally {
+    release();
+  }
+  await visible(/Orange Book groups/);
+  await page.waitForLoadState('networkidle');
+  assert.match(page.url(), /#\/alternatives$/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('chemical-search-history')), null);
+  await byRole('link', 'Structures').click();
+  assert.equal(await byRole('textbox', 'Compound name').inputValue(), 'Aspirin');
+  await byRole('button', 'Search compounds').click();
+  await visible('CHEMBL25');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await visible('CHEMBL25');
+  const history = await page.evaluate(() => JSON.parse(localStorage.getItem('chemical-search-history')));
+  assert.deepEqual(history.map(h => h.query), ['Aspirin']);
+});
+
+test('filtering the result list preserves SMILES case while matching names and identifiers case insensitively', async () => {
+  await go('/results?query=C1CCCCC1&type=smiles');
+  await visible('CHEMBL15980');
+  const field = byRole('textbox', /Filter these results/);
+  await field.fill('chembl15980');
+  await visible('CHEMBL15980');
+  await field.fill('C1CCCCC1');
+  await visible('CHEMBL15980');
+  await field.fill('c1ccccc1');
+  assert.doesNotMatch(await body(), /\bCHEMBL15980\b/);
+  await visible('No matches in these results');
+  assert.doesNotMatch(await body(), /Nothing in the demo corpus/);
+  await field.fill('nSc-406835');
+  await visible('CHEMBL15980');
+});
+
+test('property filters keep both slider endpoints and allow exact values and open bounds', async () => {
+  await page.setViewportSize({ width: 340, height: 780 });
+  await go('/search');
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Expand property filters').click();
+  const minimum = byRole('spinbutton', 'Molecular weight minimum');
+  const maximum = byRole('spinbutton', 'Molecular weight maximum');
+  const low = byRole('slider', 'Molecular weight minimum');
+  const high = byRole('slider', 'Molecular weight maximum');
+  await minimum.waitFor();
+  assert.equal(await minimum.count(), 1);
+  assert.equal(await maximum.count(), 1);
+  assert.equal(await minimum.inputValue(), '');
+  await low.press('ArrowRight');
+  assert.equal(await minimum.inputValue(), '10');
+  assert.equal(await maximum.inputValue(), '');
+  await high.press('ArrowLeft');
+  assert.equal(await maximum.inputValue(), '990');
+  assert.equal(await minimum.inputValue(), '10');
+  await minimum.fill('180.12');
+  await maximum.fill('180.20');
+  await noOverflow();
+  await byRole('button', 'Search compounds').click();
+  await visible('CHEMBL25');
+  const filters = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(filters.get('molWeightMin'), '180.12');
+  assert.equal(filters.get('molWeightMax'), '180.2');
+  await byRole('link', /New search/).click();
+  await byRole('button', 'Expand property filters').click();
+  assert.equal(await minimum.inputValue(), '180.12');
+  await byRole('button', 'Clear molecular weight').click();
+  assert.equal(await minimum.inputValue(), '');
+  assert.equal(await maximum.inputValue(), '');
+  await noOverflow();
+});
+
+test('malformed shared ranges cannot silently change a search or trigger a corpus download', async () => {
+  const requests = [];
+  page.on('request', req => {
+    if (/\/(compounds\.json|fingerprints\.bin|descriptors\.json)/.test(req.url())) requests.push(req.url());
+  });
+  for (const suffix of ['molWeightMin=200&molWeightMax=100', 'molWeightMax=not-a-number', 'hbdMin=1.5',
+    'hbaMax=-1', 'rtbMin=1&rtbMin=2', 'psaMax=', 'logpMax=Infinity']) {
+    await go('/results?query=Aspirin&type=name&' + suffix);
+    await byRole('heading', /Similar compounds/).waitFor();
+    await page.getByText(/Check the property filters|CHEMBL25|No compounds found/).first().waitFor();
+    assert.match(await body(), /Check the property filters/);
+    assert.doesNotMatch(await body(), /CHEMBL25|Nothing in the demo corpus/);
+  }
+  assert.deepEqual(requests, []);
+  await byRole('button', 'Search without property filters').click();
+  await visible('CHEMBL25');
+  assert.equal(await page.evaluate(() => localStorage.getItem('chemical-search-history')), null);
+  await go('/search');
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Expand property filters').click();
+  await byRole('spinbutton', 'Molecular weight minimum').fill('240');
+  await byRole('spinbutton', 'Molecular weight maximum').fill('180');
+  await visible(/Molecular weight minimum.*maximum/i);
+  assert.ok(await byRole('button', 'Search compounds').isDisabled());
+  await byRole('button', 'Clear all filters').click();
+  assert.ok(await byRole('button', 'Search compounds').isEnabled());
+});
+
+test('invalid structure links require an explicit new search and never assume a query or mode', async () => {
+  const downloads = [];
+  page.on('request', req => {
+    if (/\/data\//.test(req.url())) downloads.push(req.url());
+  });
+  for (const args of ['', 'query=%20%09', 'query=Aspirin&query=Atorvastatin', 'query=Aspirin&type=wrong',
+    'query=Aspirin&type=smiles&type=name', 'query=Aspirin&ai=no', 'query=Aspirin&ai=false&ai=true',
+    'query=Aspirin&threshold=0.62', 'query=Aspirin&molWeigthMax=30']) {
+    await go('/results?' + args);
+    await byRole('link', /New search/).waitFor();
+    assert.match(await body(), /Check the search link/);
+    assert.equal(await page.getByRole('tab').count(), 0);
+  }
+  await go('/results?query=Aspirin&ai=true&hbdMin=0');
+  await visible(/ChemBERTa.*not available/);
+  assert.equal(await byRole('button', /Retry search/).count(), 0);
+  assert.deepEqual(downloads, []);
+  await byRole('button', 'Run a structural search').click();
+  await visible('CHEMBL25');
+  assert.match(page.url(), /ai=false&hbdMin=0/);
+  await go('/results?query=Ibuprofen');
+  await visible('CHEMBL521');
+});
+
+test('a limit outside the slider preset keeps the correct handle and an open opposite end', async () => {
+  await go('/search');
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Expand property filters').click();
+  const weight = byRole('spinbutton', 'Molecular weight minimum');
+  const logLimit = byRole('spinbutton', 'LogP maximum');
+  const low = byRole('slider', 'Molecular weight minimum');
+  const high = byRole('slider', 'LogP maximum');
+  await weight.fill('1240');
+  assert.equal(await low.getAttribute('aria-valuenow'), '1240');
+  assert.equal(await byRole('slider', 'Molecular weight maximum').getAttribute('aria-valuetext'), 'No maximum');
+  await low.press('ArrowRight');
+  assert.equal(await weight.inputValue(), '1250');
+  assert.equal(await byRole('spinbutton', 'Molecular weight maximum').inputValue(), '');
+  await logLimit.pressSequentially('-11.25');
+  assert.equal(await high.getAttribute('aria-valuenow'), '-11.25');
+  assert.equal(await byRole('slider', 'LogP minimum').getAttribute('aria-valuetext'), 'No minimum');
+  await logLimit.fill('');
+  await logLimit.press('-');
+  await byRole('button', 'Search compounds').click();
+  assert.match(page.url(), /#\/search$/);
+  await logLimit.fill('-1.2');
+  await logLimit.press('Enter');
+  await page.waitForURL(/#\/results.*logpMax=-1.2/);
+});
+
+test('a small phone shows the structure action immediately and keeps filters usable with reduced motion', async () => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await go('/search');
+  const submit = byRole('button', 'Search compounds');
+  await submit.waitFor();
+  const bounds = await submit.boundingBox();
+  assert.ok(bounds.y + bounds.height <= 568, 'the whole submit button is in the first viewport');
+  const form = byRole('form', 'Compound search');
+  assert.equal(await form.evaluate(node => getComputedStyle(node.querySelector('.anim-fade-up')).animationDelay), '0s');
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Expand property filters').click();
+  await byRole('spinbutton', 'Molecular weight minimum').fill('120');
+  await byRole('spinbutton', 'Rotatable bonds maximum').fill('10');
+  await noOverflow();
+  await page.mouse.move(1, 200);
+  assert.deepEqual(await accessibilityIssues(), []);
+  await byRole('button', /Switch to dark mode/).click();
+  await byRole('button', /Switch to light mode/).waitFor();
+  await page.mouse.move(1, 200);
+  await page.keyboard.press('Escape');
+  await page.locator('[role=tooltip]').waitFor({ state: 'hidden' });
+  assert.deepEqual(await accessibilityIssues(), []);
+  await byRole('button', 'Apply filters and search').click();
+  await visible('CHEMBL25');
+  await noOverflow();
+});
+
+test('FDA name filtering agrees across the result count, analytics, return to the list and exported IDs', async () => {
+  await go('/results?query=CHEMBL1487&type=name');
+  const cards = page.locator('.MuiCard-root').getByText(/^CHEMBL\d+$/);
+  await byRole('button', 'Only names in FDA indexes').click();
+  const shown = await cards.allInnerTexts();
+  assert.ok(shown.length > 0 && shown.length < 9);
+  assert.equal(await byRole('tab', 'Compounds (' + shown.length + ')').count(), 1);
+  await byRole('tab', 'Analytics').click();
+  await visible('Total Compounds');
+  assert.ok((await body()).includes(shown.length + '\n\nTotal Compounds'));
+  await byRole('tab', /Compounds/).click();
+  assert.equal(await byRole('button', 'Show all results').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await cards.allInnerTexts(), shown);
+  await byRole('button', 'Export').first().click();
+  await byRole('radio', /JSON/).check();
+  const data = await download('Export ' + shown.length + ' compounds');
+  assert.equal(data.metadata.totalCompounds, shown.length);
+  assert.deepEqual(data.compounds.map(row => row.chembl_id), shown);
+  await byRole('textbox', /Filter these results/).fill('CHEMBL1790017');
+  await visible(/No matches in these results/);
+  await byRole('button', 'Show all results').click();
+  await visible('CHEMBL1790017');
+  assert.equal(await cards.count(), 1);
+});
+
+test('a property exclusion explains the empty result and lets the visitor remove one or all limits', async () => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await go('/results?query=Aspirin&type=name&molWeightMax=10&hbdMin=0');
+  await visible(/No compounds found|structural matches were excluded/);
+  assert.match(await body(), /All \d+ structural matches were excluded by the property filters/);
+  assert.doesNotMatch(await body(), /Tanimoto threshold|Nothing in the demo corpus/);
+  assert.equal(await byRole('tab', /Analytics/).count(), 0);
+  await byRole('button', 'Remove Molecular weight ≤ 10 g/mol').click();
+  await visible('CHEMBL25');
+  assert.doesNotMatch(page.url(), /molWeightMax/);
+  assert.match(page.url(), /hbdMin=0/);
+  await noOverflow();
+  await page.goBack();
+  await visible(/All \d+ structural matches were excluded/);
+  await byRole('button', 'Search without property filters').click();
+  await visible('CHEMBL25');
+  assert.doesNotMatch(page.url(), /molWeightMax|hbdMin/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('chemical-search-history')), null);
+  await byRole('link', /New search/).click();
+  await byRole('textbox', 'Compound name').waitFor();
+  assert.equal(await byRole('textbox', 'Compound name').inputValue(), 'Aspirin');
+});
+
+test('a compound card loads measured properties on demand, distinguishes a failed file and retries once', async () => {
+  let requests = 0;
+  await page.route('**/data/descriptors.json', route => ++requests === 1
+    ? route.fulfill({ status: 503, body: 'unavailable' }) : route.continue());
+  await page.setViewportSize({ width: 340, height: 744 });
+  await go('/results?query=Aspirin');
+  await visible('CHEMBL25');
+  const aspirin = page.locator('.MuiCard-root').filter({ has: page.getByText('CHEMBL25', { exact: true }) });
+  assert.equal(requests, 0);
+  await aspirin.getByRole('button', { name: 'Properties' }).click();
+  await aspirin.getByText(/Properties unavailable|Mol\. weight/).waitFor();
+  assert.equal(requests, 1);
+  assert.doesNotMatch(await aspirin.innerText(), /N\/A|Not recorded/);
+  await aspirin.getByRole('button', { name: /Retry properties/i }).click();
+  await aspirin.getByText('180.16 g/mol').waitFor();
+  assert.match(await aspirin.innerText(), /1\.31/);
+  await aspirin.getByRole('button', { name: 'View details' }).click();
+  await page.getByRole('dialog').getByText('180.16 g/mol').waitFor();
+  await page.keyboard.press('Escape');
+  await byRole('tab', 'Analytics').click();
+  await byRole('button', 'Weight').waitFor();
+  await byRole('tab', /Compounds/).click();
+  await aspirin.getByRole('button', { name: 'Properties' }).click();
+  await aspirin.getByText('180.16 g/mol').waitFor();
+  assert.equal(requests, 2);
+  await noOverflow();
+});
+
+test('a failed weight sort says which order is shown and retry reorders the data and export', async () => {
+  let requests = 0;
+  await page.route('**/data/descriptors.json', route => ++requests === 1
+    ? route.fulfill({ status: 503, body: 'unavailable' }) : route.continue());
+  await go('/results?query=Aspirin');
+  await visible('CHEMBL25');
+  const ids = page.locator('.MuiCard-root').getByText(/^CHEMBL\d+$/);
+  await byRole('combobox', 'Sort by').click();
+  const failed = page.waitForResponse(r => r.url().includes('descriptors.json') && r.status() === 503);
+  await byRole('option', 'Molecular weight').click();
+  await failed;
+  await page.waitForLoadState('networkidle');
+  assert.match(await body(), /Weight sorting has not been applied.*similarity order/i);
+  assert.equal(await ids.first().innerText(), 'CHEMBL25');
+  await byRole('button', 'Retry properties').click();
+  await page.waitForFunction(() => document.querySelector('.MuiCard-root')?.innerText.includes('CHEMBL289559'));
+  assert.doesNotMatch(await body(), /sorting has not been applied/i);
+  const firstPage = await ids.allInnerTexts();
+  await byRole('button', 'Export').first().click();
+  await byRole('radio', /JSON/).check();
+  const data = await download(/Export \d+ compounds/);
+  assert.deepEqual(data.compounds.slice(0, 20).map(row => row.chembl_id), firstPage);
+  const weights = data.compounds.map(row => row.properties.molecular_weight);
+  assert.ok(weights.every(Number.isFinite));
+  assert.deepEqual(weights, [...weights].sort((a, b) => a - b));
+  assert.equal(requests, 2);
 });

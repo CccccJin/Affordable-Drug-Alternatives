@@ -53,7 +53,7 @@ describe('the landing page', () => {
   });
 
   it('says it is not medical advice', () => {
-    expect(source).toMatch(/(not|neither is) medical advice/i);
+    expect(source).toMatch(/(not|neither is)\s+medical\s+advice/i);
   });
 });
 

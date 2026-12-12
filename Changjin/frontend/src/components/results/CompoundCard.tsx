@@ -19,6 +19,9 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import type { Compound } from '../../types/api';
 import { formatSimilarity } from '../../services/utils/formatting';
+import { useDescriptors } from '../../hooks/useDescriptors';
+import { withLoadedDescriptors } from '../../services/api/staticSearchApi';
+import { DescriptorStatus } from '../common/DescriptorStatus';
 import { toggleFavorite, useFavorites } from '../../hooks/useFavorites';
 import { SubstitutabilityBadge } from './SubstitutabilityBadge';
 import type { SubstitutabilitySummary } from '../../hooks/useSubstitutabilitySummaries';
@@ -62,6 +65,8 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
 }) => {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
+  const descriptors = useDescriptors(showProperties && expanded);
+  const [record] = expanded && descriptors.ready ? withLoadedDescriptors([compound]) : [compound];
   const isFavorite = useFavorites().includes(compound.chembl_id);
 
   const handleExpandClick = () => {
@@ -80,7 +85,7 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
   }, [compound.similarity, theme]);
 
   const formatNumber = (value: number | null | undefined, decimals: number = 2): string =>
-    value == null ? 'N/A' : value.toFixed(decimals);
+    value == null ? 'Not recorded' : value.toFixed(decimals);
 
   return (
     <Card
@@ -261,8 +266,8 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
               Properties
             </Button>
 
-            <Collapse in={expanded}>
-              <Box
+            <Collapse in={expanded} mountOnEnter unmountOnExit>
+              {!descriptors.ready ? <DescriptorStatus request={descriptors} /> : <Box
                 sx={{
                   mt: 1.5,
                   p: 1.5,
@@ -278,23 +283,23 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
               >
                 <PropertyItem
                   label="Mol. weight"
-                  value={`${formatNumber(compound.molecular_weight)} g/mol`}
+                  value={record.molecular_weight == null ? 'Not recorded' : formatNumber(record.molecular_weight) + ' g/mol'}
                 />
-                <PropertyItem label="LogP" value={formatNumber(compound.logp)} />
-                <PropertyItem label="H-bond donors" value={compound.h_bond_donors ?? 'N/A'} />
+                <PropertyItem label="LogP" value={formatNumber(record.logp)} />
+                <PropertyItem label="H-bond donors" value={record.h_bond_donors ?? 'Not recorded'} />
                 <PropertyItem
                   label="H-bond acceptors"
-                  value={compound.h_bond_acceptors ?? 'N/A'}
+                  value={record.h_bond_acceptors ?? 'Not recorded'}
                 />
                 <PropertyItem
                   label="Rotatable bonds"
-                  value={compound.rotatable_bonds ?? 'N/A'}
+                  value={record.rotatable_bonds ?? 'Not recorded'}
                 />
                 <PropertyItem
                   label="Aromatic rings"
-                  value={compound.aromatic_rings ?? 'N/A'}
+                  value={record.aromatic_rings ?? 'Not recorded'}
                 />
-              </Box>
+              </Box>}
             </Collapse>
           </>
         )}

@@ -15,8 +15,6 @@ interface SearchState {
   query: string;
   searchType: 'smiles' | 'name';
   filters: PropertyFilters;
-  isLoading: boolean;
-  error: string | null;
   history: SearchHistory[];
 }
 
@@ -41,8 +39,6 @@ const initialState: SearchState = {
   query: '',
   searchType: 'name',
   filters: {},
-  isLoading: false,
-  error: null,
   history: loadHistoryFromStorage(),
 };
 
@@ -59,20 +55,6 @@ export const searchSlice = createSlice({
     setFilters: (state, action: PayloadAction<PropertyFilters>) => {
       state.filters = action.payload;
     },
-    updateFilter: (state, action: PayloadAction<{ key: keyof PropertyFilters; value?: number }>) => {
-      const { key, value } = action.payload;
-      if (value === undefined) {
-        delete state.filters[key];
-      } else {
-        (state.filters as Record<string, number>)[key] = value;
-      }
-    },
-    setLoading: (state, action: PayloadAction<boolean>) => {
-      state.isLoading = action.payload;
-    },
-    setError: (state, action: PayloadAction<string | null>) => {
-      state.error = action.payload;
-    },
     addToHistory: (state, action: PayloadAction<Omit<SearchHistory, 'id' | 'timestamp'>>) => {
       const newEntry: SearchHistory = {
         ...action.payload,
@@ -87,30 +69,13 @@ export const searchSlice = createSlice({
       // Persist to localStorage
       saveHistoryToStorage(state.history);
     },
-    clearSearch: (state) => {
-      state.query = '';
-      state.filters = {};
-      state.isLoading = false;
-      state.error = null;
-    },
-    clearHistory: (state) => {
+    clearHistory: state => {
       state.history = [];
       // Clear from localStorage
       saveHistoryToStorage([]);
     },
-    resetSearch: () => initialState,
   },
 });
 
-export const {
-  setQuery,
-  setSearchType,
-  setFilters,
-  updateFilter,
-  setLoading,
-  setError,
-  addToHistory,
-  clearHistory,
-  clearSearch,
-  resetSearch,
-} = searchSlice.actions;
+export const { setQuery, setSearchType, setFilters, addToHistory, clearHistory } =
+  searchSlice.actions;

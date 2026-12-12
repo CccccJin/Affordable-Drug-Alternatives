@@ -181,5 +181,6 @@ it('does not present missing evidence as zero while the FDA request is pending',
   global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
   renderDashboard([compound('CHEMBL1487', 'ATORVASTATIN', 1)]);
   expect(screen.getByText('Orange Book name matches').parentElement).toHaveTextContent('—');
-  expect(screen.getByRole('status')).toHaveTextContent('Loading FDA/CMS evidence');
+  expect(screen.getByRole('status', { name: 'FDA and CMS evidence' })).toHaveTextContent('Loading FDA/CMS evidence');
+  expect(screen.getByRole('status', { name: 'Molecular properties' })).toHaveTextContent('Loading molecular properties');
 });

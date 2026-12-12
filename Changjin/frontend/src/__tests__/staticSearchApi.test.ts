@@ -496,3 +496,33 @@ it('retains unknown descriptors in post-processing and never replaces a missing 
   expect(result.post_processed?.ranked_candidates[0].molecular_weight).toBeNull();
   expect(await StaticSearchApi.calculateProperties({ smiles: 'CCO' })).toMatchObject({ mw: null, hbd: 0 });
 });
+
+it('rejects malformed, reversed or duplicate property bounds before using the corpus', async () => {
+  const { readFilters } = await import('../hooks/useSearch');
+  for (const invalid of ['molWeightMin=12.1&molWeightMax=9', 'logpMax=0x20', 'logpMax=',
+    'hbaMax=-2', 'hbdMin=0.3', 'rtbMax=3&rtbMax=4', 'psaMin=Infinity']) {
+    expect(() => readFilters(new URLSearchParams(invalid))).toThrow();
+  }
+  expect(readFilters(new URLSearchParams('logpMin=-1.3&hbdMax=0&molWeightMax=1100.6')))
+    .toEqual({ logpMin: -1.3, hbdMax: 0, molWeightMax: 1100.6 });
+  await expect(StaticSearchApi.search({ smiles: 'CCO', filters: { logpMin: 1, logpMax: -1 } }))
+    .rejects.toThrow(/LogP minimum.*maximum/i);
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+
+it('refuses unsupported scoring options before downloading a molecule library', async () => {
+  const search = (options: Partial<Parameters<typeof StaticSearchApi.search>[0]>) =>
+    StaticSearchApi.search({ smiles: 'CCO', ...options });
+  for (const threshold of [-1, 1.001, NaN, Infinity]) {
+    await expect(search({ threshold })).rejects.toThrow(/threshold/i);
+  }
+  for (const max_results of [-2, 0, 2.3, NaN, Infinity, 1001]) {
+    await expect(search({ max_results })).rejects.toThrow(/limit|maximum/i);
+  }
+  await expect(search({ metric: 'cosine' })).rejects.toThrow(/Tanimoto/i);
+  await expect(search({ smiles: '  ' })).rejects.toThrow(/SMILES/);
+  expect(global.fetch).not.toHaveBeenCalled();
+  const first = await search({ max_results: 1, threshold: 0, metric: 'tanimoto' });
+  expect(first.results).toHaveLength(1);
+  expect(first.results[0].similarity).toBe(1);
+});

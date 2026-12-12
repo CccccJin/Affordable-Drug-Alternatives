@@ -9,6 +9,7 @@ import { loadBiologics } from '../../services/api/biologicsApi';
 import { biologicsQueryKey } from '../../hooks/useAlternatives';
 import { loadSubstitutability } from '../../services/api/substitutabilityApi';
 import { spreadRowsFor } from './spreadData';
+import { DescriptorStatus } from '../common/DescriptorStatus';
 import { useDescriptors } from '../../hooks/useDescriptors';
 import { AcquisitionCostSpread } from './AcquisitionCostSpread';
 import { withLoadedDescriptors } from '../../services/api/staticSearchApi';
@@ -118,7 +119,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         />
       </Box>
       {sources.some(s => s.request.isLoading) && (
-        <Typography role="status" variant="body2" sx={{ mt: 2 }}>Loading FDA/CMS evidence…</Typography>
+        <Typography role="status" aria-label="FDA and CMS evidence" variant="body2" sx={{ mt: 2 }}>Loading FDA/CMS evidence…</Typography>
       )}
       {sources.map(({ name, request }) => request.isError && (
         <Alert key={name} severity="warning" sx={{ mt: 2 }}
@@ -142,14 +143,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '68ch' }}>
         Explore similarity, molecular weight and structural clusters.
       </Typography>
-      {descriptors.error ? (
-        <Typography variant="body2" color="text.secondary">
-          Molecular properties could not be loaded: {descriptors.error}
-        </Typography>
-      ) : !descriptors.ready ? (
-        <Typography variant="body2" color="text.secondary">
-          Loading molecular properties…
-        </Typography>
+      {!descriptors.ready ? (
+        <DescriptorStatus request={descriptors} />
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 3 }}>
           <PropertyDistributionChart compounds={chartCompounds} />
