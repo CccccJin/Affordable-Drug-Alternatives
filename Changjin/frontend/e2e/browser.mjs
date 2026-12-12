@@ -15,8 +15,13 @@ const go = route => page.goto(base + '#' + route, { waitUntil: 'domcontentloaded
 const body = () => page.locator('body').innerText();
 const byRole = (role, name) => page.getByRole(role, { name, exact: typeof name === 'string' });
 const visible = pattern => page.getByText(pattern, { exact: typeof pattern === 'string' }).first().waitFor();
-const noOverflow = async () => assert.ok(await page.evaluate(() =>
-  document.documentElement.scrollWidth <= innerWidth + 1), 'viewport has horizontal overflow');
+const noOverflow = async () => {
+  const overflow = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll('header, main, footer')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1)
+      .map(el => [el.tagName, el.scrollWidth, el.clientWidth]));
+  assert.deepEqual(overflow, [], 'a section extends past its visible width');
+};
 const download = async name => {
   const response = page.waitForEvent('download');
   await byRole('button', name).click();
@@ -1725,4 +1730,31 @@ test('the first compound and the structural similarity warning both fit on a sma
   await byRole('textbox', /Filter these results/).fill('CHEMBL25');
   await byRole('tab', 'Compounds (1)').waitFor();
   await noOverflow();
+});
+
+test('keyboard users can skip the sticky navigation without changing or resubmitting the shared link', async () => {
+  const route = '/alternatives?drug=Lipitor%2020%20mg';
+  const requests = [];
+  page.on('request', r => { if (r.url().endsWith('/substitutability.json')) requests.push(r.url()); });
+  await go(route);
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+  await page.keyboard.press('Tab');
+  const focused = () => page.evaluate(() => document.activeElement.innerText);
+  assert.equal(await focused(), 'Skip to content');
+  await page.keyboard.press('Enter');
+  assert.equal(new URL(page.url()).hash, '#' + route);
+  assert.ok(await page.getByRole('main').evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(), 'FDA products');
+  assert.equal(requests.length, 1);
+});
+
+test('a long unrecognized link wraps on a narrow phone without hiding the recovery links', async () => {
+  await page.setViewportSize({ width: 320, height: 670 });
+  const path = '/lost/' + 'Abc1234'.repeat(25);
+  await go(path);
+  await visible('#' + path);
+  await noOverflow();
+  await byRole('link', 'Therapeutic equivalence').click();
+  await byRole('tab', 'FDA products').waitFor();
 });

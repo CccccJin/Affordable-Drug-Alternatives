@@ -1,5 +1,5 @@
 import React from 'react';
-import { ThemeProvider, CssBaseline, Box, Container } from '@mui/material';
+import { ThemeProvider, CssBaseline, Box, Button, Container } from '@mui/material';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 import type { RootState } from '../../store/store';
@@ -15,6 +15,7 @@ interface MainLayoutProps {
 export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const themeMode = useSelector((state: RootState) => state.ui.theme);
   const location = useLocation();
+  const content = React.useRef<HTMLElement>(null);
 
   const theme = React.useMemo(() => createAppTheme(themeMode), [themeMode]);
   React.useLayoutEffect(() => {
@@ -88,12 +89,29 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
           }}
         />
 
+        <Button
+          variant="contained"
+          aria-controls="main-content"
+          onClick={() => {
+            window.scrollTo({ top: 0, behavior: 'instant' });
+            content.current?.focus({ preventScroll: true });
+          }}
+          sx={{
+            position: 'fixed', zIndex: 'tooltip', left: 12, top: '-100vh',
+            transition: 'none', '&:focus': { top: 10 },
+          }}
+        >
+          Skip to content
+        </Button>
         <Header />
 
         <Container
           maxWidth={isLanding ? false : 'lg'}
           disableGutters={isLanding}
           component="main"
+          ref={content}
+          id="main-content"
+          tabIndex={-1}
           sx={{
             flexGrow: 1,
             width: '100%',

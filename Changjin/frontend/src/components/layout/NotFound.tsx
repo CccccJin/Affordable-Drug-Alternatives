@@ -16,20 +16,20 @@ export const NotFound: React.FC = () => {
   const { pathname } = useLocation();
 
   return (
-    <Box sx={{ py: 10, maxWidth: '60ch' }}>
+    <Box sx={{ py: { xs: 3, sm: 8 }, maxWidth: '60ch' }}>
       <Typography variant="h4" component="h1" gutterBottom sx={{ fontWeight: 700 }}>
         No page at this address
       </Typography>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 1 }}>
-        This app has nothing at{' '}
-        <Box component="code" sx={{ fontFamily: 'monospace', fontSize: '0.95em' }}>
+        Check the spelling of{' '}
+        <Box component="code" sx={{ fontFamily: 'monospace', fontSize: '0.95em', overflowWrap: 'anywhere' }}>
           #{pathname}
         </Box>
         . If you followed a link, it may be out of date.
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Search finds compounds by name or structure. Therapeutic equivalence
-        looks up what FDA rates substitutable for a given drug.
+        Search by compound name or structure, or open the FDA product records to
+        check therapeutic equivalence.
       </Typography>
       <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
         <Button component={RouterLink} to="/search" variant="contained">
