@@ -210,10 +210,56 @@ for (const group of atc.classes) {
 }
 
 const compounds = await json('compounds.json')
-const {fingerprints} = await json('metadata.json')
+const {fingerprints, descriptors, records} = await json('metadata.json')
 const bits = await read(fingerprints.file)
 const width = fingerprints.bytes_per_record
 if (bits.length !== compounds.length * width) throw new Error('Unexpected fingerprint geometry')
+assert.equal(records, compounds.length)
+assert.equal(fingerprints.records, records)
+assert.equal(descriptors.records, records)
+const props = await json(descriptors.file)
+assert.deepEqual(props.fields, descriptors.fields)
+assert.equal(props.rows.length, records)
+const byId = new Set()
+const names = new Map()
+const structures = new Map()
+const patterns = new Map()
+for (const [i, compound] of compounds.entries()) {
+  assert.match(compound.id, /^CHEMBL\d+$/)
+  assert.ok(!byId.has(compound.id), compound.id)
+  byId.add(compound.id)
+  const name = (compound.n || '').trim().toLowerCase().replace(/\s+/g, ' ')
+  if (name) names.set(name, (names.get(name) || 0) + 1)
+  const pattern = bits.toString('hex', i * width, (i + 1) * width)
+  assert.match(pattern, /[1-9a-f]/, compound.id + ' has an empty fingerprint')
+  patterns.set(pattern, (patterns.get(pattern) || 0) + 1)
+  const previous = structures.get(compound.s)
+  if (previous !== undefined) {
+    const offset = previous * width
+    assert.equal(pattern, bits.toString('hex', offset, offset + width))
+    assert.deepEqual(props.rows[i], props.rows[previous])
+  }
+  structures.set(compound.s, i)
+  assert.equal(props.rows[i].length, props.fields.length)
+  assert.ok(props.rows[i].every(x => x === null || Number.isFinite(x)), compound.id)
+}
+const { aliases } = await json('synonyms.json')
+for (const [name, ids] of Object.entries(aliases)) {
+  assert.ok(name && ids.length > 0 && ids.length === new Set(ids).size, name)
+  for (const id of ids) assert.ok(byId.has(id), name + ' references unknown ' + id)
+}
+const repeated = map => [...map.values()].filter(n => n > 1)
+const sharedPatterns = repeated(patterns)
+console.log('Structure identity', {
+  distinctIds: byId.size,
+  duplicatePreferredNames: repeated(names).length,
+  distinctSmiles: structures.size,
+  distinctFingerprints: patterns.size,
+  sharedFingerprints: sharedPatterns.length,
+  recordsSharingAFingerprint: sharedPatterns.reduce((a, b) => a + b, 0),
+  largestTie: Math.max(1, ...sharedPatterns),
+  aliases: Object.keys(aliases).length,
+})
 const first = new Map()
 const collisions = new Set()
 let differentFingerprint = 0

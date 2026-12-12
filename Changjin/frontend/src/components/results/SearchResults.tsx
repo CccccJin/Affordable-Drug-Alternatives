@@ -222,6 +222,11 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
       </Box>
 
       <SimilarityCaveat />
+      {results && results.results.filter(row => row.similarity === 1).length > 1 && (
+        <Typography color="text.secondary" variant="body2" sx={{ mb: 2 }}>
+          A 100% fingerprint match can occur for different structures or ChEMBL records.
+        </Typography>
+      )}
 
       {(summaries.size > 0 || onlyIndexed) && (
         <Box

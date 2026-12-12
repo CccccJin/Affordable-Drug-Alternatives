@@ -98,11 +98,8 @@ export const compoundQuery = (
     retry: false,
     queryFn: async () => {
       if (ai) return StaticSearchApi.searchAI();
-      const smiles =
-        type === 'name' ? (await StaticSearchApi.resolveName({ name: text })).smiles : text;
       return StaticSearchApi.search({
-        smiles,
-        structureOnly: true,
+        ...(type === 'name' ? { name: text } : { smiles: text, structureOnly: true }),
         filters,
         threshold: DEFAULT_SIMILARITY_THRESHOLD,
         max_results: 50,

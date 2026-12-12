@@ -13,6 +13,7 @@
  */
 import type {
   SearchRequest,
+  NamedSearchRequest,
   SearchResponse,
   ResolveRequest,
   ResolveResponse,
@@ -116,7 +117,7 @@ const DESCRIPTOR_FIELDS: Record<string, keyof StaticCompoundRecord> = {
  */
 interface CompoundCorpus {
   records: StaticCompoundRecord[];
-  byName: Map<string, number>;
+  byName: Map<string, number | number[]>;
   byId: Map<string, number>;
   bySmiles: Map<string, number>;
   normalizedNames: string[];
@@ -186,7 +187,7 @@ const fetchCompounds = async (): Promise<CompoundCorpus> => {
 
   const wire = await readSnapshotJson<WireCompound[]>('compounds.json', response);
   const records: StaticCompoundRecord[] = new Array(wire.length);
-  const byName = new Map<string, number>();
+  const byName = new Map<string, number | number[]>();
   const byId = new Map<string, number>();
   const bySmiles = new Map<string, number>();
   const normalizedNames: string[] = new Array(wire.length);
@@ -196,12 +197,18 @@ const fetchCompounds = async (): Promise<CompoundCorpus> => {
 
     const name = normalize(wire[i].n || '');
     normalizedNames[i] = name;
-    // First writer wins, which is what the linear scan it replaces did: several
-    // ChEMBL entries can share a preferred name.
-    if (name && !byName.has(name)) byName.set(name, i);
+    // Most names identify a single row. Keep every colliding row without
+    // allocating a separate array for each unique name in the corpus.
+    if (name) {
+      const old = byName.get(name);
+      if (old === undefined) byName.set(name, i);
+      else if (typeof old === 'number') byName.set(name, [old, i]);
+      else old.push(i);
+    }
 
     const id = normalize(wire[i].id);
-    if (id && !byId.has(id)) byId.set(id, i);
+    if (!id || byId.has(id)) throw new Error('Missing or duplicate ChEMBL identifier.');
+    byId.set(id, i);
 
     const smiles = normalizeSmiles(wire[i].s);
     if (smiles && !bySmiles.has(smiles)) bySmiles.set(smiles, i);
@@ -285,24 +292,6 @@ export const withLoadedDescriptors = (compounds: Compound[]): Compound[] => {
 /** Whether descriptors are already in memory. */
 export const hasDescriptors = (): boolean => descriptorsLoaded;
 
-/**
- * The corpus row a query names outright, or -1.
- *
- * Only names and IDs are case-folded. SMILES are exact because
- * deciding that two *different* SMILES strings denote the same molecule is
- * precisely the job that needs RDKit. A miss here is not an answer, only a
- * decision to go and load it.
- */
-const exactCorpusRow = (corpus: CompoundCorpus, query: string): number => {
-  const asSmiles = normalizeSmiles(query);
-  const asName = normalize(query);
-
-  const row = corpus.bySmiles.get(asSmiles)
-    ?? corpus.byName.get(asName)
-    ?? corpus.byId.get(asName);
-  return row ?? -1;
-};
-
 /** Exposed for tests; resets the module-level corpus, like its siblings. */
 export const __resetCompoundsCache = (): void => {
   compoundsCache = null;
@@ -344,32 +333,33 @@ const hasActiveFilter = (filters?: PropertyFilters): boolean =>
  * both came back with a plausible-looking number.
  */
 const queryFingerprint = async (
-  query: string,
+  query: string | ResolveResponse,
   fingerprints: FingerprintCorpus,
   compounds: CompoundCorpus,
   structureOnly: boolean,
-): Promise<Uint8Array> => {
-  let row = compounds.bySmiles.get(normalizeSmiles(query)) ?? -1;
-  if (!structureOnly && row === -1 && exactCorpusRow(compounds, query) !== -1) {
-    const resolved = await StaticSearchApi.resolveName({ name: query });
-    row = compounds.byId.get(normalize(resolved.chembl_id)) ?? -1;
+): Promise<{ fingerprint: Uint8Array; recordId?: string }> => {
+  const { radius, nBits, bytesPerRecord } = fingerprints.geometry;
+  const at = (row: number) =>
+    fingerprints.bits.subarray(row * bytesPerRecord, (row + 1) * bytesPerRecord);
+  const byRecord = (resolved: ResolveResponse) => {
+    const row = compounds.byId.get(normalize(resolved.chembl_id));
+    if (row === undefined) throw new Error('The selected ChEMBL ID is missing from the corpus.');
+    return { fingerprint: at(row), recordId: resolved.chembl_id };
+  };
+  if (typeof query !== 'string') return byRecord(query);
+  const row = compounds.bySmiles.get(normalizeSmiles(query));
+  if (row !== undefined) return { fingerprint: at(row) };
+  // The legacy API also accepts a name in the SMILES field. The explicit
+  // structure input on the website never falls back to name matching.
+  const name = normalize(query);
+  if (!structureOnly && (compounds.byName.has(name) || compounds.byId.has(name))) {
+    return byRecord(await StaticSearchApi.resolveName({ name: query }));
   }
-  if (row !== -1) {
-    const { bytesPerRecord } = fingerprints.geometry;
-    return fingerprints.bits.subarray(row * bytesPerRecord, (row + 1) * bytesPerRecord);
-  }
-
-  const { radius, nBits } = fingerprints.geometry;
   try {
-    return await rdkitService.getMorganFingerprint(query, { radius, nBits });
+    return { fingerprint: await rdkitService.getMorganFingerprint(query, { radius, nBits }) };
   } catch (error) {
-    if (structureOnly || !(error instanceof InvalidSmilesError)) {
-      throw error;
-    }
-    // Not a structure and not an exact corpus name. resolveName throws its own
-    // message naming the query if it cannot place it either.
-    const resolved = await StaticSearchApi.resolveName({ name: query });
-    return await rdkitService.getMorganFingerprint(resolved.smiles, { radius, nBits });
+    if (structureOnly || !(error instanceof InvalidSmilesError)) throw error;
+    return byRecord(await StaticSearchApi.resolveName({ name: query }));
   }
 };
 
@@ -377,10 +367,11 @@ const queryFingerprint = async (
 interface ScoredCorpus {
   compounds: StaticCompoundRecord[];
   scores: Float64Array;
+  recordId?: string;
   corpus: FingerprintCorpus;
 }
 
-const scoreAgainstCorpus = async (query: string, structureOnly = false): Promise<ScoredCorpus> => {
+const scoreAgainstCorpus = async (query: string | ResolveResponse, structureOnly = false): Promise<ScoredCorpus> => {
   const [compounds, fingerprints] = await Promise.all([
     loadCompounds(),
     loadFingerprintCorpus(),
@@ -396,10 +387,11 @@ const scoreAgainstCorpus = async (query: string, structureOnly = false): Promise
     );
   }
 
-  const fingerprint = await queryFingerprint(query, fingerprints, compounds, structureOnly);
+  const { fingerprint, recordId } = await queryFingerprint(query, fingerprints, compounds, structureOnly);
   return {
     compounds: compounds.records,
     scores: scoreCorpus(fingerprints, fingerprint),
+    recordId,
     corpus: fingerprints,
   };
 };
@@ -538,12 +530,13 @@ export class StaticSearchApi {
    * nearest miss was, which is the difference between "nothing matched" and
    * "nothing matched, the best was 0.31, try lowering the threshold".
    */
-  static async search(request: SearchRequest): Promise<SearchResponse> {
+  static async search(request: SearchRequest | NamedSearchRequest): Promise<SearchResponse> {
     const problem = filterProblem(request.filters);
     if (problem) throw new RangeError(problem);
     const threshold = request.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
     const maxResults = request.max_results ?? 50;
-    if (!request.smiles.trim()) throw new RangeError('Enter a SMILES string or compound name.');
+    const text = ('name' in request ? request.name : request.smiles).trim();
+    if (!text) throw new RangeError('Enter a SMILES string or compound name.');
     if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
       throw new RangeError('The similarity threshold must be between 0 and 1.');
     }
@@ -554,12 +547,15 @@ export class StaticSearchApi {
       throw new RangeError('This site supports only Tanimoto similarity.');
     }
 
+    const query = 'name' in request ? await StaticSearchApi.resolveName({ name: text }) : text;
     // A filter compares against a descriptor, and descriptors now arrive in
     // their own file. Without this the filters would see null everywhere,
     // keep every compound, and report that nothing had been filtered.
     if (hasActiveFilter(request.filters)) await loadDescriptors();
 
-    const { compounds, scores, corpus } = await scoreAgainstCorpus(request.smiles.trim(), request.structureOnly);
+    const { compounds, scores, corpus, recordId } = await scoreAgainstCorpus(
+      query, 'structureOnly' in request && request.structureOnly
+    );
 
     let bestSimilarity = 0;
     const kept: { compound: Compound; row: number }[] = [];
@@ -582,12 +578,15 @@ export class StaticSearchApi {
         });
         continue;
       }
+      if (recordId === compound.chembl_id) compound.query_match = 'record';
+      else if (!recordId && compound.smiles === text) compound.query_match = 'smiles';
       kept.push({ compound, row: i });
     }
 
     kept.sort(
       (left, right) =>
         right.compound.similarity - left.compound.similarity ||
+        Number(Boolean(right.compound.query_match)) - Number(Boolean(left.compound.query_match)) ||
         left.compound.chembl_id.localeCompare(right.compound.chembl_id)
     );
     const page = kept.slice(0, maxResults);
@@ -641,7 +640,8 @@ export class StaticSearchApi {
       rows.add(row);
     }
     const exact = corpus.byName.get(name);
-    if (exact !== undefined) rows.add(exact);
+    if (Array.isArray(exact)) exact.forEach(row => rows.add(row));
+    else if (exact !== undefined) rows.add(exact);
     if (rows.size === 1) return asChoice([...rows][0]);
     if (rows.size > 1) throw new AmbiguousCompoundName([...rows].map(asChoice));
     // A fragment is useful for discovery, but never identifies a molecule by itself.

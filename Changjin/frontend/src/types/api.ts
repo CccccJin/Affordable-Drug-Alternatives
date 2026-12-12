@@ -9,6 +9,9 @@ export interface SearchRequest {
   max_results?: number;
 }
 
+/** Resolve a name or ChEMBL ID without first interpreting it as SMILES. */
+export type NamedSearchRequest = Omit<SearchRequest, 'smiles' | 'structureOnly'> & { name: string };
+
 export interface SearchResponse {
   count: number;
   results: Compound[];
@@ -51,6 +54,8 @@ export interface CalculatedProperties {
 
 export interface Compound {
   chembl_id: string;
+  /** How the row relates to the input, independently of its fingerprint score. */
+  query_match?: 'record' | 'smiles';
   pref_name?: string | null;
   smiles: string;
   similarity: number;

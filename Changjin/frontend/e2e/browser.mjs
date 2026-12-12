@@ -1320,3 +1320,25 @@ test('a saved search and a favorite can be removed separately without exposing, 
   assert.match(page.url(), /#\/history$/);
   await noOverflow();
 });
+
+test('fingerprint ties keep the exact ChEMBL selection first and distinguish a SMILES match from identity', async () => {
+  const ids = page.locator('.MuiCard-root').getByText(/^CHEMBL\d+$/);
+  await go('/results?query=Ibuprofen&type=name');
+  await visible('CHEMBL521');
+  assert.equal(await ids.first().innerText(), 'CHEMBL521');
+  const cards = page.locator('.MuiCard-root');
+  assert.match(await cards.first().innerText(), /Query record/);
+  assert.doesNotMatch(await cards.nth(1).innerText(), /Query record/);
+  assert.match(await body(), /100%.*fingerprint.*different/i);
+  await go('/results?query=CHEMBL521234&type=name');
+  await visible('CHEMBL521234');
+  assert.equal(await ids.first().innerText(), 'CHEMBL521234');
+  assert.equal(await page.getByText('Query record', { exact: true }).count(), 1);
+  const duplicate = (await dataset('compounds.json')).find(c => c.id === 'CHEMBL521234');
+  await go('/results?type=smiles&query=' + encodeURIComponent(duplicate.s));
+  await visible('CHEMBL2368597');
+  await visible('Exact SMILES');
+  assert.equal(await page.getByText('Exact SMILES', { exact: true }).count(), 2);
+  assert.equal(await page.getByText('Query record', { exact: true }).count(), 0);
+  await noOverflow();
+});

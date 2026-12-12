@@ -526,3 +526,19 @@ it('refuses unsupported scoring options before downloading a molecule library', 
   expect(first.results).toHaveLength(1);
   expect(first.results[0].similarity).toBe(1);
 });
+
+it('requires an explicit ChEMBL record for duplicate preferred names even without alias hints', async () => {
+  const fallback = global.fetch;
+  global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+    if (String(url).endsWith('compounds.json')) return { ok: true, json: async () =>
+      COMPOUNDS.map(row => ({ ...row, n: 'Shared name' })) };
+    return fallback(url);
+  }) as unknown as typeof fetch;
+
+  await expect(StaticSearchApi.search({ name: 'shared  Name' })).rejects.toMatchObject({
+    choices: [{ chembl_id: 'CHEMBL545' }, { chembl_id: 'CHEMBL25' }],
+  });
+  expect(getMorganFingerprint).not.toHaveBeenCalled();
+  const hit = await StaticSearchApi.search({ name: 'CHEMBL545', max_results: 1 });
+  expect(hit.results[0]).toMatchObject({ chembl_id: 'CHEMBL545', query_match: 'record' });
+});

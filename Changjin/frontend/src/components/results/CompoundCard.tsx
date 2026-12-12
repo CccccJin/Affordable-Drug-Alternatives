@@ -118,6 +118,11 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
           flexDirection: 'column',
         }}
       >
+        {compound.query_match && (
+          <Typography variant="caption" color="primary.main" fontWeight={700} sx={{ mb: 0.75 }}>
+            {compound.query_match === 'record' ? 'Query record' : 'Exact SMILES'}
+          </Typography>
+        )}
         {/* Header */}
         <Box
           sx={{
