@@ -1866,3 +1866,28 @@ test('families of the same molecule name the reference and hide cost pairs from 
   assert.match(await compared.innerText(), /Prolia\s+Bildyos/);
   assert.doesNotMatch(await compared.innerText(), /Vial|Xgeva/);
 });
+
+test('pharmacy acquisition cost and out-of-pocket context are visible before the first amount', async () => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  for (const [path, loaded] of [
+    ['/alternatives?drug=Lipitor%2020%20mg', /1 equivalence group for Lipitor/],
+    ['/alternatives?drug=Prolia', /licensed presentations/],
+    ['/alternatives?view=atc&drug=C10AA', /WHO ATC records for C10AA/],
+    ['/alternatives?' + new URLSearchParams({ drug: 'Prolia', first: 'BLA125320/001',
+      second: 'BLA761444/002', snapshot }), 'Swap products'],
+  ]) {
+    await go(path);
+    await visible(loaded);
+    if (path.includes('view=atc')) {
+      await byRole('button', /C10AA.*inhibitors/i).click();
+      await byRole('list', /Substances in C10AA/).waitFor();
+    }
+    const note = byRole('complementary', 'Clinical limitations');
+    const cost = note.getByText(/NADAC.*pharmacy acquisition cost.*out-of-pocket/i);
+    assert.equal(await cost.isVisible(), true, path);
+    const content = await body();
+    const amount = content.search(/\$\s*\d|NADAC \(USD\)/);
+    assert.ok(amount > content.indexOf('out-of-pocket') && content.indexOf('out-of-pocket') >= 0, path);
+    await noOverflow();
+  }
+});

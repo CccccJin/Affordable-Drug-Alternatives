@@ -1,4 +1,5 @@
 import { Box, Typography } from '@mui/material';
+import nadac from '../../data/nadac.json' with { type: 'json' };
 import { dataAge, stalenessWarning } from '../../services/api/dataAge';
 
 import type { ReleaseInfo } from '../../types/api';
@@ -54,6 +55,9 @@ export function ClinicalDisclaimer({ records }: { records: (SourceMeta | undefin
         Do not start, stop, or change a medication based on this page. Ask a licensed pharmacist or
         prescriber.
       </Typography>
+      <Typography variant="body2" sx={{ lineHeight: 1.4 }}>
+        {nadac.summary}
+      </Typography>
       {warning && (
         <Typography
           component="p"
@@ -82,8 +86,7 @@ export function ClinicalDisclaimer({ records }: { records: (SourceMeta | undefin
           suitability and local rules.
         </Typography>
         <Typography variant="body2">
-          Check the application and product numbers in the FDA Orange Book or Purple Book. CMS NADAC
-          describes pharmacy acquisition costs. Your out-of-pocket cost may differ.
+          Check the application and product numbers in the FDA Orange Book or Purple Book.
         </Typography>
       </Box>
     </Box>
