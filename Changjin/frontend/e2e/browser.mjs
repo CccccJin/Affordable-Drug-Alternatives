@@ -1891,3 +1891,60 @@ test('pharmacy acquisition cost and out-of-pocket context are visible before the
     await noOverflow();
   }
 });
+
+test('copied evidence links omit unrelated page parameters and confirmation belongs to that exact pair', async () => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText(value) { window.copiedLink = value; },
+    } });
+  });
+  const query = new URLSearchParams({ drug: 'Prolia', first: 'BLA125320/001', second: 'BLA761444/002',
+    firstNdc: '55513071021', snapshot });
+  const hash = '#/alternatives?' + query;
+  // Attach a landing-page parameter locally, without transmitting it to the server.
+  await go('/alternatives?' + query);
+  const copy = byRole('button', 'Copy comparison link');
+  await copy.waitFor();
+  await page.evaluate(() => {
+    const link = new URL(location.href);
+    link.search = '?unrelated=private-landing-note';
+    history.replaceState(history.state, '', link);
+  });
+  await copy.click();
+  await visible('Link copied');
+  const link = await page.evaluate(() => window.copiedLink);
+  assert.equal(link, base + hash);
+  await byRole('button', 'Swap products').click();
+  await page.waitForURL(/first=BLA761444/);
+  await copy.click();
+  await visible('Link copied');
+  assert.match(await page.evaluate(() => window.copiedLink), /secondNdc=55513071021/);
+  await page.goBack();
+  await page.waitForURL(/first=BLA125320/);
+  assert.equal(await page.getByText('Link copied', { exact: true }).count(), 0);
+  await copy.click();
+  assert.equal(await page.evaluate(() => window.copiedLink), link);
+});
+
+test('when clipboard access fails a phone can select a clean, complete comparison link', async () => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  const route = '/alternatives?' + new URLSearchParams({ drug: 'Cialis 20 mg', first: 'NDA021368/003',
+    second: 'ANDA216932/001', snapshot });
+  await go(route);
+  await byRole('button', 'Copy comparison link').click();
+  await visible(/Copy the comparison link manually/);
+  const manual = byRole('textbox', 'Comparison link');
+  assert.equal(await manual.count(), 1);
+  assert.equal(await manual.inputValue(), base + '#' + route);
+  assert.ok(await manual.evaluate(input => input.readOnly));
+  await manual.focus();
+  assert.equal(await manual.evaluate(input => input.selectionEnd - input.selectionStart), (await manual.inputValue()).length);
+  await noOverflow();
+  await byRole('button', 'Swap products').click();
+  await page.waitForURL(/first=ANDA216932/);
+  await manual.waitFor({ state: 'detached' });
+  assert.equal(await page.getByLabel('First product').inputValue(), 'ANDA216932/001');
+});

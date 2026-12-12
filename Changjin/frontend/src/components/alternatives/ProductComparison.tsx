@@ -265,9 +265,46 @@ function PackageSelect({
   );
 }
 
+function EvidenceActions({ query, save }: { query: string; save: () => void }) {
+  const [state, setState] = React.useState<'idle' | 'copied' | 'manual'>('idle');
+  const url = window.location.origin + window.location.pathname + '#/alternatives?' + query;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setState('copied');
+    } catch {
+      setState('manual');
+    }
+  };
+  return (
+    <>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+        <Button variant="outlined" onClick={save}>
+          Download evidence (JSON)
+        </Button>
+        <Button onClick={copy}>Copy comparison link</Button>
+      </Stack>
+      {state === 'copied' && <Typography role="status" variant="body2">Link copied</Typography>}
+      {state === 'manual' && (
+        <>
+          <Typography role="status" variant="body2">
+            Clipboard unavailable. Copy the comparison link manually.
+          </Typography>
+          <TextField
+            label="Comparison link"
+            value={url}
+            size="small"
+            slotProps={{ input: { readOnly: true } }}
+            onFocus={event => event.target.select()}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
 export const ProductComparison = ({ groups, families, orange, purple }: Props) => {
   const [params, setParams] = useSearchParams();
-  const [copy, setCopy] = React.useState('');
   const snapshot = orange?.meta.snapshot ?? purple?.meta.snapshot;
   const first = params.get('first') ?? '';
   const second = params.get('second') ?? '';
@@ -306,7 +343,6 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
       }
       next.set('snapshot', snapshot);
     }
-    setCopy('');
     setParams(next);
   };
   const packages =
@@ -484,28 +520,7 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
                   CMS NADAC
                 </a>
               </Typography>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <Button variant="outlined" onClick={save}>
-                  Download evidence (JSON)
-                </Button>
-                <Button
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(window.location.href);
-                      setCopy('Link copied');
-                    } catch {
-                      setCopy('Copy the URL in the address bar to share this comparison.');
-                    }
-                  }}
-                >
-                  Copy comparison link
-                </Button>
-              </Stack>
-              {copy && (
-                <Typography role="status" variant="body2">
-                  {copy}
-                </Typography>
-              )}
+              <EvidenceActions key={params.toString()} query={params.toString()} save={save} />
             </>
           )}
         </Stack>
