@@ -4,15 +4,17 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Serve the pinned npm distribution from this site's own origin.
-function rdkitIntegrity(extension: 'js' | 'wasm') {
+function rdkitHash(extension: 'js' | 'wasm') {
   const name = 'RDKit_minimal.' + extension
   const shipped = readFileSync(new URL('./public/rdkit/' + name, import.meta.url))
   const installed = readFileSync(new URL('./node_modules/@rdkit/rdkit/dist/' + name, import.meta.url))
   if (!installed.equals(shipped)) throw new Error(name + ' differs from the installed RDKit version.')
-  return 'sha256-' + createHash('sha256').update(shipped).digest('base64')
+  return createHash('sha256').update(shipped)
 }
 
-const fileHashes: Record<string, string> = {}
+const fileHashes: Record<string, string> = {
+  'RDKit_minimal.wasm': rdkitHash('wasm').digest('hex'),
+}
 const dataBytes = (file: string) => {
   const bytes = readFileSync(new URL('./public/data/' + file, import.meta.url))
   fileHashes[file] = createHash('sha256').update(bytes).digest('hex')
@@ -55,7 +57,7 @@ if (!/^[a-f0-9]{16}$/.test(snapshots[0]) || new Set(snapshots).size !== 1 ||
 export default defineConfig({
   base: './',
   define: {
-    __RDKIT_INTEGRITY__: JSON.stringify({ js: rdkitIntegrity('js'), wasm: rdkitIntegrity('wasm') }),
+    __RDKIT_SCRIPT_INTEGRITY__: JSON.stringify('sha256-' + rdkitHash('js').digest('base64')),
     __COMPOUNDS_SHA__: JSON.stringify(fileHashes['compounds.json']),
     __CORPUS_VERSION__: JSON.stringify(digest.digest('hex').slice(0, 16)),
     __DATA_SNAPSHOT__: JSON.stringify(snapshots[0]),

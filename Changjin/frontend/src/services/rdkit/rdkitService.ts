@@ -5,8 +5,9 @@
 // module. The factory must be called (and awaited) before any molecule can be
 // built.
 import { smilesProblem } from '../search/smiles';
+import { verifyRelease } from '../api/release';
 
-declare const __RDKIT_INTEGRITY__: { js: string; wasm: string };
+declare const __RDKIT_SCRIPT_INTEGRITY__: string;
 
 declare global {
   interface Window {
@@ -140,11 +141,13 @@ class RDKitServiceImpl {
       if (typeof window.initRDKitModule !== 'function') throw new Error('Missing RDKit factory.');
       const response = await fetch(wasmUrl, {
         cache: this.attempts === 1 ? 'no-cache' : 'reload',
-        integrity: __RDKIT_INTEGRITY__.wasm,
         signal: AbortSignal.timeout(INIT_TIMEOUT_MS),
       });
       if (!response.ok) throw new Error('Could not load RDKit WASM.');
       const wasmBinary = new Uint8Array(await response.arrayBuffer());
+      // Validate before calling the factory. WebKit otherwise reports a failed
+      // fetch integrity check as a page error even when the rejection is caught.
+      await verifyRelease('RDKit_minimal.wasm', wasmBinary);
       const instance = await withTimeout(
         window.initRDKitModule({ wasmBinary }),
         INIT_TIMEOUT_MS,
@@ -166,7 +169,7 @@ class RDKitServiceImpl {
     const url = new URL(scriptUrl);
     if (this.attempts > 1) url.searchParams.set('retry', String(Date.now()));
     script.src = url.href;
-    script.integrity = __RDKIT_INTEGRITY__.js;
+    script.integrity = __RDKIT_SCRIPT_INTEGRITY__;
     script.async = true;
     return withTimeout(
       new Promise<void>((resolve, reject) => {
