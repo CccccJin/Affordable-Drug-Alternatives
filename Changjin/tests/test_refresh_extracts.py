@@ -149,3 +149,22 @@ def test_offline_export_uses_one_utc_day_regardless_of_machine_time_zone(release
                 assert not any(item["stale"] for item in release.check(data_dir=data))
     finally:
         time.tzset()
+
+@pytest.mark.parametrize("problem", ["missing", "duplicate", "empty", "unknown unit"])
+def test_invalid_cms_delivery_cannot_publish_empty_or_mislabeled_acquisition_costs(release_dirs, problem):
+    source, cache, data = release_dirs
+    survey = source / "nadac/nadac_current.csv"
+    content = survey.read_text()
+    if problem == "missing":
+        content = content.replace("NADAC Per Unit", "Other amount")
+    elif problem == "duplicate":
+        content = content.replace("Pricing Unit", "Pricing Unit,NADAC Per Unit").replace(",EA\n", ",EA,9\n")
+    elif problem == "unknown unit":
+        content = content.replace(",EA\n", ",UNKNOWN\n")
+    else:
+        content = content.splitlines()[0] + "\n"
+    survey.write_text(content)
+    with pytest.raises(ValueError, match="NADAC"):
+        release.refresh(source)
+    assert not any(data.iterdir())
+    assert not (cache / "substitutability.sqlite").exists()

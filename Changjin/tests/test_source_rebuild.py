@@ -112,3 +112,24 @@ def test_release_checks_the_whole_package_set_not_only_the_lowest_amount():
     assert findings(date="2026-02-31")
     assert findings(p=7)
     assert findings(u="ML")
+
+def test_failed_nadac_rebuild_preserves_the_previous_survey_and_statistics(tmp_path):
+    import pytest
+    from contextlib import closing
+
+    db = tmp_path / "previous.sqlite"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.executescript(build_db.SCHEMA + nadac.SCHEMA)
+        conn.execute("INSERT INTO nadac_acquisition_cost(ndc11,acquisition_cost) VALUES ('12345000101',9)")
+        conn.execute("INSERT INTO build_stat VALUES ('nadac','as_of',0,NULL,'2026-11-04')")
+        # Simulate a read-only downstream destination during the final stats write.
+        conn.execute("CREATE TRIGGER locked BEFORE INSERT ON build_stat "
+                     "BEGIN SELECT RAISE(ABORT, 'statistics not writable'); END")
+    survey = tmp_path / "weekly.csv"
+    survey.write_text("NDC,NADAC Per Unit,Effective Date,As of Date,Pricing Unit\n"
+                      "12345000101,4,10/01/2026,11/11/2026,EA\n")
+    with pytest.raises(sqlite3.IntegrityError, match="not writable"):
+        nadac.build(db, survey)
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT acquisition_cost FROM nadac_acquisition_cost").fetchall() == [(9.0,)]
+        assert conn.execute("SELECT note FROM build_stat WHERE metric='as_of'").fetchall() == [("2026-11-04",)]

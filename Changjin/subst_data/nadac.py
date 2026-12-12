@@ -21,6 +21,7 @@ import math
 import re
 import sqlite3
 import urllib.request
+from contextlib import closing
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -210,8 +211,6 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     from .ndcutil import normalize_ndc9
 
     path = path or (NADAC_DIR / "nadac_current.csv")
-    conn.executescript(SCHEMA)
-
     latest: dict[str, tuple] = {}
     ambiguous: set[str] = set()
     as_of = None
@@ -223,27 +222,37 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     rows_read = 0
     bad_price = bad_ndc = 0
     with path.open(newline="", encoding="utf-8-sig") as fh:
-        for r in csv.DictReader(fh):
+        reader = csv.DictReader(fh)
+        required = {"NDC", "NADAC Per Unit", "Effective Date", "As of Date", "Pricing Unit"}
+        columns = reader.fieldnames or []
+        missing = required.difference(columns)
+        if missing or len(columns) != len(set(columns)):
+            raise ValueError(f"Invalid NADAC header: missing {sorted(missing)} or duplicate columns")
+        for r in reader:
             rows_read += 1
-            if "As of Date" in r:
+            try:
                 survey = parse_date(r["As of Date"])
-                if as_of is None or survey > as_of:
-                    latest.clear()
-                    ambiguous.clear()
-                    as_of = survey
-                if survey < as_of:
-                    continue
+            except (ValueError, AttributeError) as exc:
+                raise ValueError(f"Invalid NADAC survey date at row {reader.line_num}") from exc
+            if as_of is None or survey > as_of:
+                latest.clear()
+                ambiguous.clear()
+                as_of = survey
+            if survey < as_of:
+                continue
             ndc11 = (r.get("NDC") or "").strip()
-            if not ndc11.isdigit() or len(ndc11) != 11:
+            if not ndc11.isascii() or not ndc11.isdecimal() or len(ndc11) != 11:
                 bad_ndc += 1
                 continue
+            unit = (r.get("Pricing Unit") or "").strip().upper()
             try:
-                price = float(r["NADAC Per Unit"])
+                amount = float(r["NADAC Per Unit"])
                 eff = parse_date(r["Effective Date"])
-                if not math.isfinite(price) or price <= 0 or (as_of and eff > as_of):
+                if (not math.isfinite(amount) or amount <= 0 or eff > as_of
+                        or unit not in _DENOM_FOR_PRICING_UNIT):
                     bad_price += 1
                     continue
-            except (ValueError, KeyError, AttributeError):
+            except (ValueError, TypeError, AttributeError):
                 bad_price += 1
                 continue
             prev = latest.get(ndc11)
@@ -257,7 +266,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 gen_price = None
             entry = (
                 eff, ndc11, normalize_ndc9(ndc11), (r.get("NDC Description") or "").strip(),
-                price, (r.get("Pricing Unit") or "").strip().upper(),
+                amount, unit,
                 eff.date().isoformat(),
                 (r.get("Classification for Rate Setting") or "").strip().upper(),
                 1 if (r.get("OTC") or "").strip().upper() == "Y" else 0,
@@ -274,7 +283,12 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     # or by falling back to an older amount.
     for ndc11 in ambiguous:
         del latest[ndc11]
+    if not latest:
+        raise ValueError("No valid NADAC packages in the latest survey")
 
+    # SQLite's executescript commits a pending transaction before running.
+    # Begin inside the script so the schema, data and statistics roll back together.
+    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
     conn.executemany(
         "INSERT OR REPLACE INTO nadac_acquisition_cost VALUES (?,?,?,?,?,?,?,?,?,?)",
         [v[1:] for v in latest.values()])
@@ -345,15 +359,13 @@ def join_stats(conn: sqlite3.Connection) -> list[tuple]:
 def build(db_path: Path | None = None, path: Path | None = None) -> list[tuple]:
     """Load NADAC into the existing substitutability database."""
     db_path = db_path or (CACHE / "substitutability.sqlite")
-    conn = sqlite3.connect(str(db_path))
-    print("  loading NADAC (1M+ rows, ~20s) ...", flush=True)
-    stats = load(conn, path)
-    print("  measuring the NDC join ...", flush=True)
-    stats += join_stats(conn)
-    conn.execute("DELETE FROM build_stat WHERE section IN ('nadac', 'nadac_join')")
-    conn.executemany("INSERT INTO build_stat VALUES (?,?,?,?,?)", stats)
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(str(db_path))) as conn, conn:
+        print("  loading NADAC (1M+ rows, ~20s) ...", flush=True)
+        stats = load(conn, path)
+        print("  measuring the NDC join ...", flush=True)
+        stats += join_stats(conn)
+        conn.execute("DELETE FROM build_stat WHERE section IN ('nadac', 'nadac_join')")
+        conn.executemany("INSERT INTO build_stat VALUES (?,?,?,?,?)", stats)
     return stats
 
 
