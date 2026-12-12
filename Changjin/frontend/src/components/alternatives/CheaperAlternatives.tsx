@@ -208,7 +208,7 @@ export const CheaperAlternatives: React.FC = () => {
                 ? 'Check public product IDs and compare a previous review with the current FDA indexes.'
                 : direct
                   ? 'Browse substances by chemical subgroup. Classification alone does not establish equivalence.'
-                  : 'Find records by brand, generic name, FDA product ID (NDA020702/002) or 11-digit NDC.'}
+                  : 'Enter a name with optional strength, an FDA product ID (NDA020702/002) or an 11-digit NDC.'}
             </Typography>
           )}
           <Tabs
@@ -336,12 +336,25 @@ export const CheaperAlternatives: React.FC = () => {
             establish FDA status.{' '}
             {/^[\d-]+$/.test(result.query)
               ? 'Use the complete 11-digit NDC. Both indexes must load. Only a surveyed package linked to one product can be resolved.'
-              : 'Try a full name without the strength, or check the spelling.'}
+              : 'Check the spelling or try the full name without a strength.'}
           </Typography>
           {result.suggestions.length > 0 && (
-            <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+            <Stack
+              direction="row"
+              aria-label="Similar names"
+              role="group"
+              sx={{ flexWrap: 'wrap', gap: 1 }}
+            >
               {result.suggestions.map(name => (
-                <Chip key={name} label={name} size="small" onClick={() => submit(name)} />
+                <Button
+                  key={name}
+                  variant="outlined"
+                  size="small"
+                  onClick={() => submit(name)}
+                  sx={{ whiteSpace: 'normal', maxWidth: '100%', overflowWrap: 'anywhere' }}
+                >
+                  {name}
+                </Button>
               ))}
             </Stack>
           )}
@@ -385,7 +398,10 @@ export const CheaperAlternatives: React.FC = () => {
             result.groups.map(group => (
               <Box key={groupKey(group)} sx={{ mb: 4 }}>
                 <SwitchSummary group={group} onReview={ob?.snapshot ? reviewPair : undefined} />
-                <EquivalenceGroupCard group={group} />
+                <EquivalenceGroupCard
+                  group={group}
+                  lookup={{ drug: query, snapshot: ob?.snapshot }}
+                />
               </Box>
             ))}
 
@@ -394,6 +410,7 @@ export const CheaperAlternatives: React.FC = () => {
               <BiologicFamilyCard
                 key={family.molecule + family.referenceProduct}
                 family={family}
+                lookup={{ drug: query, snapshot: pb?.snapshot }}
                 onReview={pb?.snapshot ? reviewPair : undefined}
               />
             ))}

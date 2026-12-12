@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
 import type { BiologicsData, SubstitutabilityData } from '../../types/api';
 import { downloadFile } from '../../services/export/download';
@@ -112,7 +113,10 @@ export const BatchReview = ({ orange, purple }: Props) => {
           Excluded {result.excludedCount} rows. The download lists the first {result.excludedRows.length} by line
           number and reason only.
         </Typography>}
-        <Typography variant="body2">An absent ID may be outside this index. Absence does not establish withdrawal.</Typography>
+        <Typography variant="body2">
+          An absent ID may be outside this index. Absence does not establish withdrawal.
+          Opening a record adds its public ID to the new tab’s URL. Your list stays here.
+        </Typography>
         <NadacDisclaimer />
         {result.records.map(row => (
           <Paper key={row.id} variant="outlined" sx={{ p: 2 }}>
@@ -131,6 +135,9 @@ export const BatchReview = ({ orange, purple }: Props) => {
                 {row.previous && row.changed.some(key => ['acquisitionCost', 'ndc', 'pricingUnit', 'effectiveDate'].includes(key))
                   ? amount(row.previous) + ' → ' + amount(row.current) : amount(row.current)}
               </Typography>
+              {row.current.ndc && <Typography variant="body2" color="text.secondary">
+                NDC {row.current.ndc} · effective {row.current.effectiveDate}
+              </Typography>}
               {row.previous?.pricingUnit && row.current.pricingUnit && row.changed.includes('pricingUnit')
                 && <Typography variant="body2" color="text.secondary">
                   Different pricing units. These amounts cannot be compared.
@@ -142,6 +149,11 @@ export const BatchReview = ({ orange, purple }: Props) => {
                 <Typography variant="body2">{row.previous?.[key] ?? '—'} → {row.current?.[key] ?? '—'}</Typography>
               </Box>
             ))}
+            {row.current && <Button component={Link} size="small" target="_blank" rel="noopener noreferrer"
+              to={{ pathname: '/alternatives', search: new URLSearchParams({ drug: row.id, snapshot }).toString() }}
+              aria-label={'Open ' + row.id + ' in a new tab'} sx={{ mt: 1 }}>
+              Open record in a new tab ↗
+            </Button>}
           </Paper>
         ))}
       </>}

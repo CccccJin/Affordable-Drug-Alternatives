@@ -48,13 +48,19 @@ const unknown = (reason: string): Comparison => ({ rule: null, reason, changePer
 const quoted = (m: Product) => m.acquisitionCost !== null && Number.isFinite(m.acquisitionCost)
   && m.acquisitionCost > 0 && !!m.pricingUnit && /^\d{11}$/.test(m.ndc ?? '') && !!m.effectiveDate;
 
+/** Matching presentation fields do not establish a regulatory relationship. */
+export const matchesPresentation = (a: Product, b: Product) => {
+  if ('blaNumber' in a && 'blaNumber' in b) return samePresentation(a, b);
+  return 'teCode' in a && 'teCode' in b && !!a.strength && a.strength === b.strength
+    && !!a.dosageForm && a.dosageForm === b.dosageForm && !!a.route && a.route === b.route;
+};
+
 export const compareProducts = (a: Product, b: Product): Comparison => {
   if (!a.productNumber || !b.productNumber || !a.applicationNumber || !b.applicationNumber
       || a.applicationNumber === b.applicationNumber || !a.ingredient || a.ingredient !== b.ingredient) {
     return unknown('This comparison requires two distinct applications for the same ingredient.');
   }
-  const sameForm = !!a.strength && a.strength === b.strength && !!a.dosageForm
-    && a.dosageForm === b.dosageForm && !!a.route && a.route === b.route;
+  const sameForm = matchesPresentation(a, b);
   const changePercent = sameForm && quoted(a) && quoted(b) && a.ndc !== b.ndc && a.pricingUnit === b.pricingUnit
     ? (b.acquisitionCost! - a.acquisitionCost!) / a.acquisitionCost! * 100 : null;
   if ('teCode' in a && 'teCode' in b) {
@@ -82,7 +88,7 @@ export const compareProducts = (a: Product, b: Product): Comparison => {
     const licenseRule = verifiedFollowRule(follow);
     if (ref.grade === 'reference' && ref.licenseType === '351(a)' && licenseRule
         && follow.referenceProduct === ref.tradeName) {
-      if (!samePresentation(ref, follow)) {
+      if (!sameForm) {
         return { rule: 'U3', licenseRule, changePercent: null,
           reason: licenseRule + ' describes the license relationship to ' + ref.tradeName + ' only.' };
       }

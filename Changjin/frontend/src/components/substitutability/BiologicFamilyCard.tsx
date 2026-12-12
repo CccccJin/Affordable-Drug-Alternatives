@@ -17,11 +17,13 @@ import {
   Typography,
   useMediaQuery,
 } from '@mui/material';
+import { namedFirst } from '../../services/api/nameMatches';
 import { MobileProducts } from './MobileProducts';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { BiologicFamily, BiologicMember } from '../../types/api';
 import { samePresentation, verifiedFollowRule } from '../../services/api/biologicRelationship';
 import { biologicPair, productId } from './groups';
+import { ProductLink, type Lookup } from './ProductLink';
 import { formatAmount, monoCell, numberCell } from './format';
 
 /**
@@ -85,9 +87,11 @@ const relationshipChip = (member: BiologicMember, family: BiologicFamily) => {
 
 export const BiologicFamilyCard: React.FC<{
   family: BiologicFamily;
+  lookup?: Lookup;
   onReview?: (first: string, second: string) => void;
-}> = ({ family, onReview }) => {
+}> = ({ family, onReview, lookup }) => {
   const narrow = useMediaQuery('(max-width: 799px)');
+  const rows = namedFirst(family.members, lookup?.drug);
   return (
     <Box sx={{ mb: 4 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
@@ -141,8 +145,9 @@ export const BiologicFamilyCard: React.FC<{
 
       {narrow ? (
         <MobileProducts
+          lookup={lookup}
           label={'Purple Book products for ' + family.molecule}
-          members={family.members}
+          members={rows}
           relationship={member => relationshipChip(member, family)}
         />
       ) : (
@@ -162,7 +167,7 @@ export const BiologicFamilyCard: React.FC<{
               </TableRow>
             </TableHead>
             <TableBody>
-              {family.members.map(member => (
+              {rows.map(member => (
                 <TableRow
                   key={productId(member)}
                   sx={member.grade === 'reference' ? { bgcolor: 'action.hover' } : undefined}
@@ -170,7 +175,7 @@ export const BiologicFamilyCard: React.FC<{
                   <TableCell>
                     {member.tradeName}
                     <Typography variant="caption" display="block">
-                      {productId(member)}
+                      <ProductLink id={productId(member)} lookup={lookup} />
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -208,7 +213,7 @@ export const BiologicFamilyCard: React.FC<{
         </AccordionSummary>
         <AccordionDetails sx={{ px: 0, pt: 0 }}>
           <Box component="ul" sx={{ m: 0, pl: 2.5, ...monoCell, fontSize: 12.5 }}>
-            {family.members.map(member => (
+            {rows.map(member => (
               <Box component="li" key={productId(member)} sx={{ mb: 0.5 }}>
                 {`purplebook.csv · ${productId(member)} · ${member.tradeName} · ${member.applicant} · ${member.licenseType}`}
                 {member.ndc && ` · NDC ${member.ndc} · NADAC effective ${member.effectiveDate}`}

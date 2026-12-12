@@ -29,6 +29,8 @@ export const useAlternatives = (query: string, enabled = true) => {
     status, query: text, groups, biologics, orange, purple,
     highlights: orange.data && !text ? topSavings(orange.data) : [],
     biologicHighlights: purple.data && !text ? biologicHighlights(purple.data) : [],
-    suggestions: orange.data && !found ? suggestNames(orange.data, text) : [],
+    suggestions: status === 'no-match'
+      ? suggestNames({ nameIndex: { ...orange.data?.nameIndex, ...purple.data?.nameIndex } }, text, 6)
+      : [],
   };
 };

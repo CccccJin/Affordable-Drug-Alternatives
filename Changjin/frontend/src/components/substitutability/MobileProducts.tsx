@@ -2,9 +2,11 @@ import { useState, type ReactNode } from 'react';
 import { Box, Button, Paper, Typography } from '@mui/material';
 import type { BiologicMember, PricedMember } from '../../types/api';
 import { productId } from './groups';
+import { ProductLink, type Lookup } from './ProductLink';
 import { formatAmount } from './format';
 
 interface Props {
+  lookup?: Lookup;
   label: string;
   members: (PricedMember | BiologicMember)[];
   relationship?: (member: BiologicMember) => ReactNode;
@@ -12,7 +14,7 @@ interface Props {
 
 const previewSize = 6;
 
-export function MobileProducts({ label, members, relationship }: Props) {
+export function MobileProducts({ label, members, relationship, lookup }: Props) {
   const [all, setAll] = useState(false);
   const rows = all ? members : members.slice(0, previewSize);
   return (
@@ -34,7 +36,7 @@ export function MobileProducts({ label, members, relationship }: Props) {
               {'isBrand' in member && member.isBrand ? ' · Brand' : ''}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              {productId(member)} · {member.applicant}
+              <ProductLink id={productId(member)} lookup={lookup} /> · {member.applicant}
             </Typography>
             {'teCode' in member ? (
               <Typography variant="body2">TE code {member.teCode}</Typography>

@@ -1,5 +1,6 @@
 import { samePresentation, verifiedFollowRule } from './biologicRelationship.ts';
 import { expandPackage, type WirePackage } from './packages.ts';
+import { indexKey } from './nameMatches.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import type {
   BiologicFamily,
@@ -161,9 +162,6 @@ export const __resetBiologicsCache = (): void => {
   cache = null;
   inFlight = null;
 };
-
-const indexKey = (name: string): string =>
-  name.trim().toUpperCase().replace(/\s+/g, ' ');
 
 /**
  * Families reachable from a name.

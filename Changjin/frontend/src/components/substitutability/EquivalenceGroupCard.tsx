@@ -12,14 +12,23 @@ import {
   Typography,
   useMediaQuery,
 } from '@mui/material';
+import { namedFirst } from '../../services/api/nameMatches';
 import { MobileProducts } from './MobileProducts';
 import type { EquivalenceGroup } from '../../types/api';
 import { EvidenceList } from './EvidenceList';
+import { ProductLink, type Lookup } from './ProductLink';
 import { formatAmount, monoCell, numberCell } from './format';
 import { groupCode, groupLabel, productId, switchPair } from './groups';
 
-export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup }> = ({ group }) => {
+export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup; lookup?: Lookup }> = ({
+  group,
+  lookup,
+}) => {
   const narrow = useMediaQuery('(max-width: 799px)');
+  const rows = namedFirst(
+    [...group.members].sort((a, b) => Number(b.isBrand) - Number(a.isBrand)),
+    lookup?.drug
+  );
   const pair = switchPair(group);
   const code = groupCode(group);
 
@@ -33,7 +42,7 @@ export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup }> = ({ gr
           {group.ingredient}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          {group.dosageForm};{group.route} &middot; {group.strength}
+          {group.dosageForm} · {group.route} &middot; {group.strength}
         </Typography>
       </Box>
 
@@ -51,8 +60,9 @@ export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup }> = ({ gr
 
       {narrow ? (
         <MobileProducts
+          lookup={code ? lookup : undefined}
           label={'Orange Book products for ' + group.ingredient + ' ' + group.strength}
-          members={[...group.members].sort((a, b) => Number(b.isBrand) - Number(a.isBrand))}
+          members={rows}
         />
       ) : (
         <TableContainer component={Paper} variant="outlined">
@@ -67,7 +77,7 @@ export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup }> = ({ gr
               </TableRow>
             </TableHead>
             <TableBody>
-              {group.members.map(member => (
+              {rows.map(member => (
                 <TableRow
                   key={productId(member)}
                   sx={member.isBrand ? { bgcolor: 'action.hover' } : undefined}
@@ -77,7 +87,7 @@ export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup }> = ({ gr
                     <Box component="span">{member.tradeName}</Box>
                     {member.productNumber && (
                       <Typography variant="caption" display="block" color="text.secondary">
-                        {productId(member)}
+                        <ProductLink id={productId(member)} lookup={code ? lookup : undefined} />
                       </Typography>
                     )}
                     {member.isBrand && (

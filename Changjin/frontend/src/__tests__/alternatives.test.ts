@@ -101,6 +101,17 @@ describe('suggestNames', () => {
     expect(suggestNames(data, 'lipi')).toContain('LIPITOR');
   });
 
+  it('offers a one-letter spelling check without silently changing the FDA lookup', async () => {
+    const data = await loadSubstitutability();
+    for (const typo of ['liptor', 'Lipitorr', 'Lipitro', 'LipiTorX', 'Lipitar']) {
+      expect(suggestNames(data, typo)).toContain('LIPITOR');
+      expect(lookupGroups(data, typo)).toEqual([]);
+    }
+    for (const unknown of ['LipitxrX', 'Lipitor 5', 'Lipitor-H', 'Lipitor 1000 mg', 'Lipito3']) {
+      expect(suggestNames(data, unknown)).toEqual([]);
+    }
+  });
+
   it('stays quiet on a query too short to mean anything', async () => {
     const data = await loadSubstitutability();
     expect(suggestNames(data, 'a')).toEqual([]);

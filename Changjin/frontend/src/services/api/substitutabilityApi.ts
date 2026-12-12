@@ -1,4 +1,5 @@
 import { expandPackage, type WirePackage } from './packages.ts';
+import { indexKey, matchingNames, nameOrder } from './nameMatches.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import { switchPair } from '../../components/substitutability/groups.ts';
 import type {
@@ -130,9 +131,6 @@ export const __resetSubstitutabilityCache = (): void => {
   inFlight = null;
 };
 
-const indexKey = (name: string): string =>
-  name.trim().toUpperCase().replace(/\s+/g, ' ');
-
 const milligrams = (mass: string) => {
   const match = /^(\d+(?:\.\d+)?|\.\d+)\s*(MCG|UG|\u039CG|MG|GM|G)$/.exec(mass);
   if (!match) return null;
@@ -174,35 +172,12 @@ export const lookupGroups = (
     });
 };
 
-/**
- * Index keys containing the query, for a search box where the user is typing.
- *
- * The index is an exact-match map, which is the right shape for looking up a
- * compound's own name but useless to someone half-way through spelling
- * "levothyroxine". Prefix matches rank above interior ones so "atorva" leads
- * with ATORVASTATIN rather than a product that merely contains the substring.
- */
+/** Suggestions for the loaded FDA indexes always require an explicit selection. */
 export const suggestNames = (
-  data: SubstitutabilityData,
+  data: Pick<SubstitutabilityData, 'nameIndex'>,
   query: string,
   limit = 8,
-): string[] => {
-  const key = indexKey(query);
-  if (key.length < 2) return [];
-
-  const prefix: string[] = [];
-  const interior: string[] = [];
-  for (const name of Object.keys(data.nameIndex)) {
-    if (name.startsWith(key)) prefix.push(name);
-    else if (name.includes(key)) interior.push(name);
-    // Stop scanning once both buckets can fill the quota on their own.
-    if (prefix.length >= limit) break;
-  }
-
-  prefix.sort((a, b) => a.length - b.length || a.localeCompare(b));
-  interior.sort((a, b) => a.length - b.length || a.localeCompare(b));
-  return [...prefix, ...interior].slice(0, limit);
-};
+) => matchingNames(Object.keys(data.nameIndex).sort(nameOrder), query, limit, true);
 
 /**
  * The largest brand-to-generic savings in the export, one per ingredient.

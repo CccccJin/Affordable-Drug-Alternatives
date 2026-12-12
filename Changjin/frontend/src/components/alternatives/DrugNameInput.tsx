@@ -49,7 +49,7 @@ export function DrugNameInput({ value, onEdit, onChoose, compact }: Props) {
         ) : (
           <TextField
             {...params}
-            label="Brand or generic name, optional strength"
+            label="Brand or generic name"
             placeholder="Lipitor 20 mg"
             sx={{ bgcolor: 'background.paper', borderRadius: 1 }}
           />

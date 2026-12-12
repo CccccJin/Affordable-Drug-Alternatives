@@ -27,8 +27,15 @@ import type {
 } from '../../types/api';
 import { downloadFile } from '../../services/export/download';
 import nadac from '../../data/nadac.json' with { type: 'json' };
+import { namedFirst } from '../../services/api/nameMatches';
 import { productId } from '../substitutability/groups';
-import { compareProducts, products, selectPackage, type Product } from './compareProducts';
+import {
+  compareProducts,
+  matchesPresentation,
+  products,
+  selectPackage,
+  type Product,
+} from './compareProducts';
 
 interface Props {
   groups: EquivalenceGroup[];
@@ -144,14 +151,56 @@ const ProductRecord = ({ product }: { product: Product }) => (
   </Box>
 );
 
+const option = (p: Product) => (
+  <option key={productId(p)} value={productId(p)}>
+    {[
+      p.tradeName,
+      p.strength,
+      'teCode' in p ? p.teCode : p.device,
+      productId(p),
+      p.applicant,
+      p.dosageForm,
+      p.route,
+    ]
+      .filter(Boolean)
+      .join(' · ')}
+  </option>
+);
+
+function productOptions(options: Map<string, Product>, query?: string, first?: Product) {
+  const candidates = [...options.values()];
+  if (!first) return namedFirst(candidates, query).map(option);
+  const matches: Product[] = [];
+  const other: Product[] = [];
+  for (const product of candidates) {
+    (matchesPresentation(first, product) ? matches : other).push(product);
+  }
+  const label =
+    'teCode' in first
+      ? 'Matching strength, form and route'
+      : 'Matching strength, form, route and device';
+  return (
+    <>
+      {!!matches.length && <optgroup label={label}>{matches.map(option)}</optgroup>}
+      {!!other.length && (
+        <optgroup label="Different or incomplete presentation">{other.map(option)}</optgroup>
+      )}
+    </>
+  );
+}
+
 const ProductSelect = ({
   label,
   options,
+  first,
+  query,
   value,
   onChange,
 }: {
   label: string;
   options: Map<string, Product>;
+  first?: Product;
+  query?: string;
   value: string;
   onChange: (id: string) => void;
 }) => (
@@ -167,11 +216,7 @@ const ProductSelect = ({
     sx={{ minWidth: 0 }}
   >
     <option value="">Choose a product</option>
-    {Array.from(options, ([id, p]) => (
-      <option key={id} value={id}>
-        {p.tradeName} · {p.strength} · {'teCode' in p ? p.teCode : p.device} · {id}
-      </option>
-    ))}
+    {productOptions(options, query, first)}
   </TextField>
 );
 
@@ -349,12 +394,14 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
             <ProductSelect
               label="First product"
               options={choices}
+              query={params.get('drug') ?? ''}
               value={a ? first : ''}
               onChange={id => select({ first: id })}
             />
             <ProductSelect
               label="Second product"
               options={others}
+              first={a}
               value={b ? second : ''}
               onChange={id => select({ first, firstNdc, second: id })}
             />

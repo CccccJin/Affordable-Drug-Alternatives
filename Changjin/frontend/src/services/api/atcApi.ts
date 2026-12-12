@@ -1,3 +1,4 @@
+import { indexKey } from './nameMatches.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import type { AtcClass, AtcData, AtcMember, RuleEntry } from '../../types/api';
 
@@ -97,9 +98,6 @@ export const __resetAtcCache = (): void => {
   cache = null;
   inFlight = null;
 };
-
-const indexKey = (name: string): string =>
-  name.trim().toUpperCase().replace(/\s+/g, ' ');
 
 /**
  * Classes reachable from an ingredient name.

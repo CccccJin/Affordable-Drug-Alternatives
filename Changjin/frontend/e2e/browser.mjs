@@ -726,3 +726,124 @@ test('a non-default package survives comparison, refresh, reversal and evidence 
   assert.match(await selected.innerText(), /Prolia/);
   assert.equal(await page.getByLabel('First package').inputValue(), '55513071021');
 });
+
+test('misspelled FDA names offer manual corrections across both books and preserve the submitted text', async () => {
+  await page.setViewportSize({ width: 320, height: 694 });
+  await go('/alternatives?drug=Liptor');
+  await visible(/No match in the loaded indexes/);
+  const field = byRole('combobox', /Brand or generic/);
+  assert.equal(await field.inputValue(), 'Liptor');
+  assert.doesNotMatch(await body(), /NDA020702/);
+  assert.match(await body(), /Check the spelling/);
+  await byRole('button', 'LIPITOR').click();
+  await visible(/equivalence groups for LIPITOR/i);
+  await field.fill('Humria');
+  await field.press('Enter');
+  await visible(/No match in the loaded indexes/);
+  assert.equal(await field.inputValue(), 'Humria');
+  await byRole('button', 'HUMIRA').click();
+  await visible(/biologic family for HUMIRA/i);
+  for (const text of ['Humira 1 mg', 'HUMIR4', 'HUMIR-XR', 'Lipitor 21 mg', 'Liptor 10']) {
+    await field.fill(text);
+    await field.press('Enter');
+    await visible(/No match in the loaded indexes/);
+    assert.equal(await byRole('button', /^(LIPITOR|HUMIRA)$/).count(), 0);
+  }
+  await noOverflow();
+});
+
+test('any identified FDA row opens its own product, without silently selecting a partner', async () => {
+  for (const [width, query, name, id] of [
+    [1250, 'Lipitor 20 mg', 'LIPITOR', 'NDA020702/002'],
+    [375, 'Lipitor 20 mg', 'ATORVASTATIN CALCIUM', 'ANDA091226/002'],
+    [1250, 'Semglee', 'Semglee', 'BLA761201/001'],
+    [375, 'Humira', 'Humira', 'BLA125057/001'],
+  ]) {
+    await page.setViewportSize({ width, height: 800 });
+    await go('/alternatives?drug=' + encodeURIComponent(query));
+    await visible(/(equivalence group|biologic family) for /i);
+    const rowLink = byRole('link', 'Compare ' + id);
+    assert.equal(await rowLink.count(), 1, query + ' ' + id);
+    const url = await rowLink.getAttribute('href');
+    assert.ok(url.includes(snapshot) && url.includes(encodeURIComponent(id)));
+    await rowLink.click();
+    await byRole('region', 'Selected product record').waitFor();
+    assert.equal(await page.getByLabel('First product').inputValue(), id);
+    assert.equal(await page.getByLabel('Second product').inputValue(), '');
+    assert.ok((await byRole('region', 'Selected product record').innerText()).includes(name));
+    await byRole('button', /Back to all matches/).click();
+    assert.equal(await byRole('combobox', /Brand or generic/).inputValue(), query);
+    await noOverflow();
+  }
+});
+
+test('batch review opens only the chosen current record in a separate tab', async () => {
+  await go('/alternatives?view=review');
+  const input = byRole('textbox', 'FDA product IDs');
+  const list = 'NDA021368/003\nBLA761201/001\nNDA999999/999\nprivate-note';
+  const outbound = [];
+  page.context().on('request', request => {
+    if (/NDA021368|BLA761201|NDA999999|private-note/.test(request.url())) outbound.push(request.url());
+  });
+  await input.fill(list);
+  await byRole('button', 'Review IDs').click();
+  await visible(/2 of 3 IDs in this snapshot/);
+  assert.equal(await byRole('link', /Open .* in a new tab/).count(), 2);
+  const action = byRole('link', 'Open BLA761201/001 in a new tab');
+  const href = await action.getAttribute('href');
+  assert.ok(href.includes(snapshot) && href.includes('BLA761201%2F001'));
+  assert.doesNotMatch(href, /NDA021368|NDA999999|private-note/);
+  const [next] = await Promise.all([page.waitForEvent('popup'), action.click()]);
+  try {
+    await next.getByRole('region', { name: 'Selected product record' }).waitFor();
+    assert.equal(await next.getByLabel('First product').inputValue(), 'BLA761201/001');
+    assert.equal(await next.evaluate(() => window.opener), null);
+    assert.doesNotMatch(next.url(), /NDA021368|NDA999999|private-note/);
+    assert.equal(await input.inputValue(), list);
+    assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('BLA761201')), false);
+    assert.deepEqual(outbound, []);
+  } finally {
+    await next.close();
+  }
+});
+
+test('a named follow-on is visible before expanding its family and leads the first-product choices', async () => {
+  await page.setViewportSize({ width: 360, height: 700 });
+  await go('/alternatives?drug=cyltezo');
+  await visible(/licensed presentations/i);
+  const family = byRole('list', /Purple Book products/i);
+  assert.match(await family.getByRole('listitem').first().innerText(), /Cyltezo/);
+  await byRole('button', /Compare two products/).click();
+  const first = page.getByLabel('First product');
+  assert.equal(await first.inputValue(), '');
+  assert.match(await first.locator('option').nth(1).innerText(), /Cyltezo/);
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const row = page.locator('table tbody tr').first();
+  assert.match(await row.innerText(), /Cyltezo/);
+  await noOverflow();
+});
+
+test('second-product choices separate matching presentations and preserve different ones for review', async () => {
+  for (const [firstId, match, different] of [
+    ['NDA020702/002', 'ANDA091226/002', 'ANDA091226/001'],
+    ['BLA125057/001', 'BLA761058/004', 'BLA761058/001'],
+  ]) {
+    await go('/alternatives?drug=' + encodeURIComponent(firstId));
+    await byRole('region', 'Selected product record').waitFor();
+    const second = page.getByLabel('Second product');
+    assert.equal(await second.inputValue(), '');
+    const groups = await second.locator('optgroup').evaluateAll(nodes =>
+      nodes.map(g => ({ label: g.label, values: [...g.children].map(o => o.value) })));
+    assert.equal(groups.length, 2);
+    assert.match(groups[0].label, /^Matching/);
+    assert.match(groups[1].label, /different|incomplete/i);
+    assert.ok(groups[0].values.includes(match));
+    assert.ok(!groups[0].values.includes(different));
+    assert.ok(groups[1].values.includes(different));
+    await second.selectOption(different);
+    await visible(/No verified acquisition cost comparison/);
+    assert.match(await body(), /Undetermined/);
+    assert.doesNotMatch(await body(), /\d+(\.\d+)?% (lower|higher)/);
+    await noOverflow();
+  }
+});
