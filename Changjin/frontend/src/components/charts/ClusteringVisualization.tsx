@@ -190,7 +190,8 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
         r={4 + payload.compound.similarity * 7}
         fill={getColor(payload.cluster, payload.compound.similarity)}
         fillOpacity={selectedCluster === null || selectedCluster === payload.cluster ? 0.85 : 0.12}
-        stroke="#fff"
+        stroke={palette.text.primary}
+        strokeOpacity={selectedCluster === null || selectedCluster === payload.cluster ? 0.9 : 0.12}
         strokeWidth={1}
         style={{ cursor: 'pointer' }}
       />
@@ -353,8 +354,11 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                   >
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                       <Avatar
+                        aria-hidden="true"
                         sx={{
                           bgcolor: getColor(cluster.id),
+                          color: '#13282F',
+                          fontWeight: 700,
                           width: 24,
                           height: 24,
                           fontSize: '0.75rem',
@@ -363,7 +367,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                         {cluster.id}
                       </Avatar>
                       <Box sx={{ flex: 1 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
                           <Typography variant="body2">
                             Cluster {cluster.id}
                           </Typography>

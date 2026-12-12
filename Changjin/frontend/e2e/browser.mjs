@@ -2688,3 +2688,28 @@ test('keyboard cluster details account for every exported compound, including ov
     assert.ok(summary.includes(row.similarity.toFixed(3)), summary);
   }
 });
+
+test('cluster numbers remain visible and selected members stay readable in both themes', async () => {
+  await page.setViewportSize({ width: 320, height: 710 });
+  await go('/results?query=Aspirin&type=name');
+  await byRole('tab', 'Analytics').click();
+  await byRole('combobox', /Color by/).click();
+  await byRole('option', 'Cluster').click();
+  const groups = byRole('button', /Cluster \d+.*compounds?/);
+  await groups.first().press('Enter');
+  await byRole('list', /Members of cluster/).waitFor();
+  for (const theme of ['light', 'dark']) {
+    const toggle = byRole('button', 'Switch to ' + theme + ' mode');
+    if (await toggle.count()) await toggle.click();
+    await byRole('button', 'Switch to ' + (theme === 'light' ? 'dark' : 'light') + ' mode').waitFor();
+    for (const group of await groups.all()) {
+      const number = group.getByText(/^\d+$/);
+      const ratio = await contrast(number, 'text');
+      assert.ok(ratio >= 4.5, theme + ' cluster number contrast ' + ratio);
+    }
+    await page.mouse.move(0, 250);
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(await accessibilityIssues(), []);
+    await noOverflow();
+  }
+});
