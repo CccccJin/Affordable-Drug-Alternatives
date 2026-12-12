@@ -1379,10 +1379,13 @@ test('a drawing outage keeps search results local and one retry restores every v
   });
   await go('/results?query=CHEMBL1487&type=name');
   await visible('CHEMBL1487');
-  await page.waitForLoadState('networkidle');
+  // The network can become idle during the local fingerprint scan, before
+  // any drawing has requested RDKit. Wait for the actual failure state.
+  const retry = byRole('button', /Retry drawings/).first();
+  await retry.waitFor();
   assert.deepEqual(external, []);
   assert.equal(attempts, 1);
-  await byRole('button', /Retry drawings/).first().click();
+  await retry.click();
   await byRole('img', 'Chemical structure of ATORVASTATIN').first().waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.MuiCard-root [role="img"] svg').length === 9);
   assert.equal(await byRole('button', /Retry drawings/).count(), 0);
@@ -1403,9 +1406,9 @@ test('incompatible RDKit files cannot draw or score and can be retried locally w
     : route.continue());
   await go('/results?query=CHEMBL1487&type=name');
   await visible('CHEMBL1487');
-  await page.waitForLoadState('networkidle');
-  assert.equal(modules, 0, 'a modified script must never start the WASM module');
   const retry = byRole('button', /Retry drawings/).first();
+  await retry.waitFor();
+  assert.equal(modules, 0, 'a modified script must never start the WASM module');
   const failure = page.waitForRequest(r => r.url().includes('RDKit_minimal.wasm'));
   await retry.click();
   await failure;
