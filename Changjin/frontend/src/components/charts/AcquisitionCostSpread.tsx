@@ -1,26 +1,13 @@
 import React from 'react';
 import { Box, Typography, alpha, useTheme } from '@mui/material';
+import type { SubstitutabilityMeta } from '../../types/api';
+import { ClinicalDisclaimer } from '../substitutability/ClinicalDisclaimer';
+import { productId } from '../substitutability/groups';
+import { SpreadEvidence } from './SpreadEvidence';
 import type { SpreadRow } from './spreadData';
 import { SPARSE_BELOW, formatUnitAmount, stackOffsets } from './spreadData';
 
-/**
- * Every surveyed acquisition cost in an FDA equivalence group, on one shared log axis.
- *
- * Encodings, and why each channel was chosen:
- *
- * - **Position** carries acquisition cost, on log₁₀, because the range runs from $0.01 to
- *   four figures and a linear axis would collapse every generic onto the origin.
- * - **Shape** separates the brand from its equivalents — a diamond against
- *   circles. Shape rather than colour alone, so the distinction survives
- *   greyscale, and so it never competes with the theme's error red.
- * - **Line style** carries confidence. Below five surveyed products the range
- *   is drawn dotted. Colour is deliberately *not* used for this: identity and
- *   confidence would then share one channel and neither would read cleanly.
- *
- * The brand marker is the only colour in this file with a meaning. It is not from the
- * MUI semantic palette on purpose: those six are spoken for, and a mark that
- * means "reference product" must not also mean "error".
- */
+/** One symbol per FDA product. Shape encodes the NADAC classification of its plotted package. */
 const brandMarker = (mode: 'light' | 'dark') => mode === 'dark' ? '#FF9FB6' : '#A8214B';
 
 const LO = 0.005;
@@ -71,15 +58,14 @@ const Axis: React.FC<{ width: number }> = ({ width }) => {
 };
 
 const Plot: React.FC<{ row: SpreadRow; width: number; height: number; r: number }> = ({
-  row, width, height, r,
+  row, width, height: minimumHeight, r,
 }) => {
   const theme = useTheme();
-  const y = height / 2;
-  const s = r + 2.2;
-  const bx = row.brandAcquisitionCost == null ? null : at(row.brandAcquisitionCost, width);
-  // Products at the same surveyed acquisition cost stack instead of hiding one another.
+  const s = r + 1.5;
   const xs = row.acquisitionCosts.map(p => at(p, width));
-  const dy = stackOffsets(xs, r * 2 + 1, height / 2 - r - 1);
+  const dy = stackOffsets(xs, 2 * s + 1, Infinity);
+  const height = Math.max(minimumHeight, 2 * (Math.max(...dy.map(Math.abs)) + s + 2));
+  const y = height / 2;
   return (
     <svg
       width="100%"
@@ -101,18 +87,29 @@ const Plot: React.FC<{ row: SpreadRow; width: number; height: number; r: number 
         strokeOpacity={row.sparse ? 0.8 : 0.28}
         strokeDasharray={row.sparse ? '2 3' : undefined}
       />
-      {xs.map((x, i) => (
-        <circle
-          key={i} cx={x} cy={y + dy[i]} r={r}
-          fill={theme.palette.text.primary} fillOpacity={0.6}
-        />
-      ))}
-      {bx !== null && (
-        <path
-          d={`M ${bx - s} ${y} L ${bx} ${y - s} L ${bx + s} ${y} L ${bx} ${y + s} Z`}
-          fill={brandMarker(theme.palette.mode)}
-        />
-      )}
+      {row.products.map((product, i) => {
+        const x = xs[i];
+        const cy = y + dy[i];
+        const id = productId(product);
+        const title = (
+          <title>
+            {product.tradeName} · {id} · NDC {product.ndc} · ${product.acquisitionCost.toFixed(5)} / {row.unit} · {product.effectiveDate}
+          </title>
+        );
+        return product.isBrand ? (
+          <path
+            key={id}
+            d={`M ${x - s} ${cy} L ${x} ${cy - s} L ${x + s} ${cy} L ${x} ${cy + s} Z`}
+            fill={brandMarker(theme.palette.mode)}
+          >
+            {title}
+          </path>
+        ) : (
+          <circle key={id} cx={x} cy={cy} r={r} fill={theme.palette.text.secondary}>
+            {title}
+          </circle>
+        );
+      })}
     </svg>
   );
 };
@@ -136,8 +133,8 @@ const useWidth = (hasRows: boolean): [React.RefObject<HTMLDivElement | null>, nu
   return [ref, width];
 };
 
-export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = ({
-  rows, nadacWeek,
+export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; meta?: SubstitutabilityMeta }> = ({
+  rows, meta,
 }) => {
   const theme = useTheme();
   const [ref, width] = useWidth(rows.length > 0);
@@ -152,12 +149,34 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
       <Typography variant="h6" component="h3" gutterBottom>
         Pharmacy acquisition costs inside each equivalence group
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5, maxWidth: '68ch' }}>
+      <ClinicalDisclaimer records={[meta]} />
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1, maxWidth: '68ch' }}>
+        {meta?.nadacWeek && <>CMS NADAC week of {meta.nadacWeek}. </>}
         Each row shows the lowest verified NADAC per product for one full TE code, strength, form, route and pricing unit. The horizontal scale is logarithmic.
       </Typography>
 
-      {/* The widest spread, drawn at a size nothing else gets. One protagonist
-          per screen: the rest of the list is context for this row. */}
+      <Box sx={{ display: 'flex', columnGap: 2.5, rowGap: 0.5, flexWrap: 'wrap', mb: 1.5, alignItems: 'center' }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <svg width="14" height="10" aria-hidden="true">
+            <circle cx="5" cy="5" r="3" fill={theme.palette.text.secondary} />
+          </svg>
+          NADAC generic
+        </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <svg width="14" height="10" aria-hidden="true">
+            <path d="M1 5 L6 1 L11 5 L6 9 Z" fill={brandMarker(theme.palette.mode)} />
+          </svg>
+          NADAC brand
+        </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <svg width="26" height="10" aria-hidden="true">
+            <line x1="1" y1="5" x2="25" y2="5" stroke={theme.palette.text.primary}
+              strokeWidth="1.2" strokeDasharray="2 3" />
+          </svg>
+          fewer than {SPARSE_BELOW} surveyed products
+        </Typography>
+      </Box>
+
       <Box
         ref={ref}
         sx={{
@@ -186,20 +205,11 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
         )}
 
         <Typography variant="body2" sx={{ mt: 1.5, maxWidth: '62ch' }}>
-          The lowest surveyed NADAC is{' '}
-          <Box component="strong">{formatUnitAmount(specimen.lowest)}</Box> per {specimen.unit}.
-          {specimen.brandName
-            ? <> {specimen.brandName} has a NADAC of{' '}
-                <Box component="strong" sx={{ color: brandMarker(theme.palette.mode) }}>
-                  {formatUnitAmount(specimen.brandAcquisitionCost as number)}
-                </Box>.</>
-            : <> The highest is{' '}
-                <Box component="strong">{formatUnitAmount(specimen.highest)}</Box>. No priced product
-                in this row is classified as a brand in the NADAC extract.</>}
-          {specimen.sparse
-            ? ` Only ${specimen.n} products have a verified pharmacy acquisition cost in this group.`
-            : ''}
+          Plotted NADACs range from <strong>${specimen.lowest.toFixed(5)}</strong> to{' '}
+          <strong>${specimen.highest.toFixed(5)}</strong> per {specimen.unit}.
+          {specimen.sparse && ` Only ${specimen.n} products have a verified amount in this group.`}
         </Typography>
+        <SpreadEvidence key={specimen.key} row={specimen} snapshot={meta?.snapshot} />
       </Box>
 
       {rest.length > 0 && (
@@ -237,39 +247,16 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
               >
                 {ratioLabel(row.ratio)}
               </Typography>
+              <SpreadEvidence row={row} snapshot={meta?.snapshot} />
             </Box>
           ))}
         </Box>
       )}
 
-      <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', mt: 2, alignItems: 'center' }}>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          <svg width="14" height="10" aria-hidden="true">
-            <circle cx="5" cy="5" r="3" fill={theme.palette.text.primary} fillOpacity={0.6} />
-          </svg>
-          equivalent product
-        </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          <svg width="14" height="10" aria-hidden="true">
-            <path d="M1 5 L6 1 L11 5 L6 9 Z" fill={brandMarker(theme.palette.mode)} />
-          </svg>
-          brand
-        </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          <svg width="26" height="10" aria-hidden="true">
-            <line x1="1" y1="5" x2="25" y2="5" stroke={theme.palette.text.primary}
-              strokeWidth="1.2" strokeDasharray="2 3" />
-          </svg>
-          fewer than {SPARSE_BELOW} surveyed products
-        </Typography>
-      </Box>
-
       <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block', maxWidth: '78ch' }}>
-        {rows.length} group{rows.length === 1 ? '' : 's'} among these results carry two or
-        more surveyed pharmacy acquisition costs in the same pricing unit
-        {sparseCount > 0 && `, of which ${sparseCount} rest${sparseCount === 1 ? 's' : ''} on fewer than ${SPARSE_BELOW} products`}.
-        CMS NADAC{nadacWeek ? ` for ${nadacWeek}` : ''} covers US pharmacy acquisition costs.
-        Patient out-of-pocket amounts can differ.
+        {rows.length} group{rows.length === 1 ? '' : 's'} among these results {rows.length === 1 ? 'has' : 'have'} at least two
+        different NADACs in the same pricing unit.
+        {sparseCount > 0 && ` Groups with fewer than ${SPARSE_BELOW} products surveyed account for ${sparseCount} of ${rows.length}.`}
       </Typography>
     </Box>
   );

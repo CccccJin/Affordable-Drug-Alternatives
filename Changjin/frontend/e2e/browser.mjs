@@ -2290,3 +2290,113 @@ test('analytics has navigable headings, readable charts and valid labels in both
   assert.equal(await page.getByRole('heading', { level: 4, name: 'Chemical space' }).count(), 1);
   assert.equal(await page.getByRole('heading', { name: /^\d+ compounds?$/i }).count(), 0);
 });
+
+test('Analytics states the NADAC basis and survey week before drawing any amounts', async () => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await go('/results?query=Atorvastatin&type=name');
+  await byRole('tab', 'Analytics').click();
+  await byRole('img', /surveyed products from/).first().waitFor();
+  const note = byRole('complementary', 'Clinical limitations');
+  assert.equal(await note.getByText(/NADAC.*pharmacy acquisition cost.*out-of-pocket/i).isVisible(), true);
+  const content = await body();
+  const amount = content.search(/\$\s*\d/);
+  for (const context of ['out-of-pocket', meta.nadac_week, 'lowest verified NADAC per product']) {
+    const position = content.indexOf(context);
+    assert.ok(position >= 0 && position < amount, context);
+  }
+  await noOverflow();
+});
+
+test('every plotted product discloses its NDCs, exact NADAC and date, including ties on a phone', async () => {
+  await page.setViewportSize({ width: 320, height: 730 });
+  await go('/results?query=Atorvastatin&type=name');
+  await byRole('tab', 'Analytics').click();
+  await byRole('img', /20MG BASE, A1 AB, .*surveyed products/).waitFor();
+  const group = groups.find(g => g.mem.some(m => m.a === 'NDA020702' && m.no === '002'));
+  const priced = group.mem.filter(m => m.p).sort((a, b) => a.p - b.p);
+  const evidence = byRole('group', /NADAC records for ATORVASTATIN CALCIUM.*20MG BASE.*AB/);
+  const all = priced.reduce((count, m) => count + 1 + (m.other_packages?.length ?? 0), 0);
+  const toggle = evidence.getByText('View ' + priced.length + ' products and ' + all + ' packages');
+  assert.ok(await toggle.isVisible());
+  assert.equal(await evidence.getByRole('link').count(), 0);
+  await toggle.press('Enter');
+  await evidence.getByRole('list').waitFor();
+  const items = evidence.getByRole('listitem');
+  assert.equal(await items.count(), priced.length);
+  assert.equal(await evidence.getByRole('link').count(), all);
+  for (const [i, member] of priced.entries()) {
+    const item = items.nth(i);
+    const id = member.a + '/' + member.no;
+    const description = await item.innerText();
+    for (const field of [member.t, member.m, id, member.b ? 'NADAC brand' : 'NADAC generic']) {
+      assert.ok(description.includes(field), id + ' missing ' + field);
+    }
+    const entries = await item.getByRole('link').evaluateAll(links => links.map(link => ({
+      text: link.parentElement.innerText, href: link.hash, label: link.innerText,
+    })));
+    const packages = [member, ...(member.other_packages || [])];
+    assert.equal(entries.length, packages.length);
+    for (const [j, q] of packages.entries()) {
+      const { text, href, label } = entries[j];
+      assert.ok(text.includes('$' + q.p.toFixed(5) + ' / ' + q.u) && text.includes(q.date), text);
+      assert.equal(text.includes('Plotted'), j === 0);
+      assert.equal(label, 'NDC ' + q.ndc);
+      const params = new URLSearchParams(href.split('?')[1]);
+      assert.equal(params.get('first'), id);
+      assert.equal(params.get('firstNdc'), q.ndc);
+      assert.equal(params.get('snapshot'), snapshot);
+    }
+  }
+  await noOverflow();
+  assert.deepEqual(await accessibilityIssues(), []);
+  const another = priced.find(m => m.other_packages?.length);
+  const alternate = another.other_packages[0];
+  await evidence.getByRole('link', { name: new RegExp(alternate.ndc) }).click();
+  await byRole('region', 'Selected product record').waitFor();
+  assert.equal(await page.getByLabel('First product').inputValue(), another.a + '/' + another.no);
+  assert.equal(await page.getByLabel('First package').inputValue(), alternate.ndc);
+  await noOverflow();
+});
+
+test('NADAC plots have one separate labelled mark per product and identify every brand', async () => {
+  await page.setViewportSize({ width: 320, height: 730 });
+  for (const drug of ['Atorvastatin', 'Levothyroxine']) {
+    await go('/results?query=' + drug + '&type=name');
+    await byRole('tab', 'Analytics').click();
+    const charts = byRole('img', /surveyed products from/);
+    await charts.first().waitFor();
+    const plots = await charts.evaluateAll(nodes => nodes.map(svg => {
+      const points = [...svg.querySelectorAll('circle,path')];
+      const bounds = svg.getBoundingClientRect();
+      const boxes = points.map(p => p.getBoundingClientRect());
+      return {
+        name: svg.getAttribute('aria-label'),
+        marks: points.map(p => [p.tagName, p.querySelector('title')?.textContent]),
+        separate: boxes.every((b, i) => boxes.slice(0, i).every(other =>
+          other.right <= b.left || other.bottom <= b.top || b.right <= other.left || b.bottom <= other.top)),
+        inside: boxes.every(b => b.left >= bounds.left && b.top >= bounds.top &&
+          b.right <= bounds.right && b.bottom <= bounds.bottom),
+      };
+    }));
+    let multi = false;
+    for (const plot of plots) {
+      const group = groups.find(g => plot.name.startsWith([g.i, g.s, g.rule + ' ' + g.code].join(', ') + ','));
+      assert.ok(group, plot.name);
+      const priced = group.mem.filter(m => m.p).sort((a, b) => a.p - b.p);
+      assert.equal(plot.marks.length, priced.length, plot.name);
+      assert.ok(plot.separate && plot.inside, plot.name);
+      if (priced.filter(m => m.b).length > 1) multi = true;
+      for (const [i, m] of priced.entries()) {
+        const [shape, title] = plot.marks[i];
+        assert.equal(shape, m.b ? 'path' : 'circle');
+        for (const field of [m.a + '/' + m.no, m.ndc, m.date, '$' + m.p.toFixed(5), m.u]) {
+          assert.ok(title?.includes(field), field);
+        }
+      }
+    }
+    if (drug === 'Levothyroxine') assert.ok(multi);
+    await noOverflow();
+    await byRole('link', 'History').click();
+    await byRole('heading', 'Search history').waitFor();
+  }
+});

@@ -134,7 +134,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
 
       <AcquisitionCostSpread
         rows={spreadRows}
-        nadacWeek={substitutabilityData?.meta.nadacWeek ?? ''}
+        meta={substitutabilityData?.meta}
       />
 
       <Typography variant="h6" component="h3" sx={{ mt: 5, mb: 0.5 }}>

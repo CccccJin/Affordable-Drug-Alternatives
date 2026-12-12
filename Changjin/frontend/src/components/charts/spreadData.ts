@@ -1,16 +1,21 @@
 import type {
   Compound,
   EquivalenceGroup,
+  PricedMember,
   SubstitutabilityData,
 } from '../../types/api';
 import { groupCode, groupKey, ruleForCode } from '../substitutability/groups';
 import { lookupGroups } from '../../services/api/substitutabilityApi';
 
-/** One row represents one exact FDA subgroup and one NADAC pricing unit. */
 /** Below this many surveyed products, a spread is an anecdote, not a rate. */
 export const SPARSE_BELOW = 5;
 
+type PlottedProduct = PricedMember & { acquisitionCost: number; pricingUnit: string };
+
+/** One row represents one exact FDA subgroup and one NADAC pricing unit. */
 export interface SpreadRow {
+  /** Same order as the marks from left to right, including tied amounts. */
+  products: PlottedProduct[];
   key: string;
   ingredient: string;
   strength: string;
@@ -36,7 +41,7 @@ export interface SpreadRow {
 const dominantUnit = (group: EquivalenceGroup): string | null => {
   const counts = new Map<string, number>();
   for (const member of group.members) {
-    if (member.acquisitionCost == null || !member.pricingUnit) continue;
+    if (!member.acquisitionCost || member.acquisitionCost <= 0 || !Number.isFinite(member.acquisitionCost) || !member.pricingUnit) continue;
     counts.set(member.pricingUnit, (counts.get(member.pricingUnit) ?? 0) + 1);
   }
   let best: string | null = null;
@@ -57,14 +62,14 @@ export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
   const unit = dominantUnit(group);
   if (!unit) return null;
 
-  const priced = group.members.filter(
-    m => m.acquisitionCost != null && m.acquisitionCost > 0 && m.pricingUnit === unit
-  );
+  const priced = group.members
+    .filter((m): m is PlottedProduct =>
+      m.acquisitionCost != null && Number.isFinite(m.acquisitionCost) &&
+      m.acquisitionCost > 0 && m.pricingUnit === unit)
+    .sort((a, b) => a.acquisitionCost - b.acquisitionCost);
   if (priced.length < 2) return null;
 
-  const acquisitionCosts = priced
-    .map(m => m.acquisitionCost as number)
-    .sort((a, b) => a - b);
+  const acquisitionCosts = priced.map(m => m.acquisitionCost);
   const lowest = acquisitionCosts[0];
   const highest = acquisitionCosts[acquisitionCosts.length - 1];
   if (!(highest > lowest)) return null;
@@ -72,7 +77,7 @@ export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
   const brands = priced.filter(m => m.isBrand);
   const dearestBrand = brands.length
     ? brands.reduce((a, b) =>
-        (b.acquisitionCost as number) > (a.acquisitionCost as number) ? b : a)
+        b.acquisitionCost > a.acquisitionCost ? b : a)
     : null;
 
   return {
@@ -83,8 +88,9 @@ export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
     ingredient: group.ingredient,
     strength: group.strength,
     dosageForm: group.dosageForm,
+    products: priced,
     acquisitionCosts,
-    brandAcquisitionCost: dearestBrand ? (dearestBrand.acquisitionCost as number) : null,
+    brandAcquisitionCost: dearestBrand?.acquisitionCost ?? null,
     brandName: dearestBrand ? dearestBrand.tradeName : null,
     lowest,
     highest,
@@ -141,24 +147,26 @@ export const formatUnitAmount = (v: number): string =>
  * dots where there are eighteen products. The plot would be understating its
  * own evidence.
  *
- * Points are bucketed by pixel column and fanned symmetrically about the
- * centre line, nearest-first. The offsets are a pure function of position, so
- * the same data draws identically on every render — no jitter, nothing random.
+ * Pick the closest free lane, checking the full distance between neighbours.
+ * Two points just across a bucket boundary can still be less than a pixel apart.
  */
 export const stackOffsets = (
   xs: number[],
   spacing: number,
   maxOffset: number
 ): number[] => {
-  const buckets = new Map<number, number>();
-  return xs.map(x => {
-    const bucket = Math.round(x / spacing);
-    const seen = buckets.get(bucket) ?? 0;
-    buckets.set(bucket, seen + 1);
-    // 0, +1, -1, +2, -2, ... in units of `spacing`.
-    const rank = Math.ceil(seen / 2) * (seen % 2 === 0 ? 1 : -1);
-    const offset = rank * spacing;
-    // Past the band, stop growing rather than draw outside the row.
-    return Math.max(-maxOffset, Math.min(maxOffset, offset));
-  });
+  const offsets: number[] = [];
+  for (const [i, x] of xs.entries()) {
+    const taken = new Set<number>();
+    for (let j = 0; j < i; j++) {
+      if (Math.abs(xs[j] - x) < spacing) taken.add(offsets[j]);
+    }
+    let offset = 0;
+    while (taken.has(offset)) {
+      offset = offset < 0 ? -offset : -offset - spacing;
+      if (Math.abs(offset) > maxOffset) break;
+    }
+    offsets.push(Math.max(-maxOffset, Math.min(maxOffset, offset)));
+  }
+  return offsets;
 };
