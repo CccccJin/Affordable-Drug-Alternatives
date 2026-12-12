@@ -29,14 +29,12 @@ import { fingerprintsForResults } from '../../services/api/staticSearchApi';
 import { buildChemicalSpace } from '../../services/search/chemicalSpace';
 
 /**
- * Tanimoto floor for two compounds to land in the same Butina cluster. 0.6 is
- * below the conventional 0.7 "highly similar" line because a result set is
- * already pre-filtered by similarity to the query; at 0.7 almost everything
- * shown becomes a singleton.
+ * Neighbours of the chosen Butina centre meet this cutoff. They may have
+ * lower pairwise similarity to one another or to the search query.
  */
 const CLUSTER_CUTOFF = 0.6;
 
-const compoundCount = (count: number) => count === 1 ? '1 compound' : `${count} compounds`;
+const compoundCount = (count: number) => (count === 1 ? '1 compound' : `${count} compounds`);
 
 interface ClusteringVisualizationProps {
   compounds: Compound[];
@@ -44,24 +42,17 @@ interface ClusteringVisualizationProps {
 }
 
 interface ClusterPoint {
-  x: number;  // First principal component
-  y: number;  // Second principal component
+  x: number;
+  y: number;
   cluster: number;
   compound: Compound;
-  size: number;  // Based on similarity or other property
 }
 
 interface ClusterInfo {
   id: number;
-  center: { x: number; y: number };
   compounds: Compound[];
   avgSimilarity: number;
-  properties: {
-    // null when no member of the cluster carries the property, rather than a
-    // number derived from something else.
-    avgMW: number | null;
-    avgLogP: number | null;
-  };
+  avgMW: number | null;
 }
 
 export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = ({
@@ -70,9 +61,12 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 }) => {
   const { palette } = useTheme();
   const [selectedCluster, setSelectedCluster] = useState<number | null>(null);
-  const [colorScheme, setColorScheme] = useState<'similarity' | 'properties'>('similarity');
+  const [colorScheme, setColorScheme] = useState<'similarity' | 'cluster'>('similarity');
 
-  const [projection, setProjection] = useState<{ compounds: Compound[]; space: ReturnType<typeof buildChemicalSpace> } | null>(null);
+  const [projection, setProjection] = useState<{
+    compounds: Compound[];
+    space: ReturnType<typeof buildChemicalSpace>;
+  } | null>(null);
   const space = projection?.compounds === compounds ? projection.space : null;
   const [spaceError, setSpaceError] = useState<string | null>(null);
 
@@ -114,41 +108,28 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
       y: point.y,
       cluster: point.cluster,
       compound: compounds[i],
-      size: compounds[i].similarity * 20 + 5,
     }));
 
-    const byCluster = new Map<number, ClusterPoint[]>();
+    const byCluster = new Map<number, Compound[]>();
     for (const point of points) {
       const list = byCluster.get(point.cluster) ?? [];
-      list.push(point);
+      list.push(point.compound);
       byCluster.set(point.cluster, list);
     }
 
-    /** Mean of a property over the members that actually carry it. */
-    const meanOf = (members: Compound[], key: 'molecular_weight' | 'logp'): number | null => {
-      const values = members
-        .map(member => member[key])
-        .filter((value): value is number => typeof value === 'number');
-      return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-    };
-
-    const clusters: ClusterInfo[] = [...byCluster.entries()]
+    const clusters = [...byCluster.entries()]
       .sort((a, b) => b[1].length - a[1].length || a[0] - b[0])
       .map(([id, members]) => {
-        const molecules = members.map(m => m.compound);
+        const weights = members
+          .map(member => member.molecular_weight)
+          .filter((weight): weight is number => typeof weight === 'number');
         return {
           id,
-          center: {
-            x: members.reduce((sum, m) => sum + m.x, 0) / members.length,
-            y: members.reduce((sum, m) => sum + m.y, 0) / members.length,
-          },
-          compounds: molecules,
-          avgSimilarity:
-            molecules.reduce((sum, m) => sum + m.similarity, 0) / molecules.length,
-          properties: {
-            avgMW: meanOf(molecules, 'molecular_weight'),
-            avgLogP: meanOf(molecules, 'logp'),
-          },
+          compounds: members,
+          avgSimilarity: members.reduce((sum, m) => sum + m.similarity, 0) / members.length,
+          avgMW: weights.length
+            ? weights.reduce((sum, weight) => sum + weight, 0) / weights.length
+            : null,
         };
       });
 
@@ -161,7 +142,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
   const getColor = (cluster: number, value?: number) => {
     if (colorScheme === 'similarity' && value !== undefined) {
       // Color by similarity
-      const intensity = Math.floor((value * 255));
+      const intensity = Math.floor(value * 255);
       return `rgb(${255 - intensity}, 100, ${intensity})`;
     }
 
@@ -200,31 +181,41 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 
   const handlePointClick = (data: ClusterPoint) => setSelectedCluster(data.cluster);
 
-  const CustomTooltip = ({ active, payload }: { active?: boolean; payload?: Array<{ payload: ClusterPoint }> }) => {
+  const CustomTooltip = ({
+    active,
+    payload,
+  }: {
+    active?: boolean;
+    payload?: Array<{ payload: ClusterPoint }>;
+  }) => {
     if (active && payload && payload.length) {
       const data = payload[0].payload;
       return (
-        <Box sx={{
-          bgcolor: 'background.paper', p: 1.25, border: 1, borderColor: 'divider',
-          borderRadius: 1, maxWidth: 'min(208px, calc(100vw - 150px))',
-          whiteSpace: 'normal', overflowWrap: 'anywhere',
-        }}>
+        <Box
+          sx={{
+            bgcolor: 'background.paper',
+            p: 1.25,
+            border: 1,
+            borderColor: 'divider',
+            borderRadius: 1,
+            maxWidth: 'min(208px, calc(100vw - 150px))',
+            whiteSpace: 'normal',
+            overflowWrap: 'anywhere',
+          }}
+        >
           <Typography variant="body2" sx={{ fontWeight: 600 }}>
             {data.compound.chembl_id}
           </Typography>
-          <Typography variant="body2">
-            Similarity: {data.compound.similarity.toFixed(3)}
-          </Typography>
+          <Typography variant="body2">Similarity: {data.compound.similarity.toFixed(3)}</Typography>
           <Typography variant="body2">
             {/* The ellipsis used to be unconditional, so a short SMILES was
                 shown as though it had been cut off. */}
-            SMILES: {data.compound.smiles.length > 30
+            SMILES:{' '}
+            {data.compound.smiles.length > 30
               ? `${data.compound.smiles.slice(0, 30)}…`
               : data.compound.smiles}
           </Typography>
-          <Typography variant="body2">
-            Cluster: {data.cluster}
-          </Typography>
+          <Typography variant="body2">Cluster: {data.cluster}</Typography>
         </Box>
       );
     }
@@ -234,7 +225,16 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
   return (
     <Card className={className} variant="outlined" sx={{ minWidth: 0 }}>
       <CardContent>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 3 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 2,
+            flexWrap: 'wrap',
+            mb: 3,
+          }}
+        >
           <Typography variant="h6" component="h4">
             Chemical space
           </Typography>
@@ -245,10 +245,10 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
               labelId="cluster-color-label"
               value={colorScheme}
               label="Color by"
-              onChange={(e) => setColorScheme(e.target.value as 'similarity' | 'properties')}
+              onChange={e => setColorScheme(e.target.value as 'similarity' | 'cluster')}
             >
               <MenuItem value="similarity">Similarity</MenuItem>
-              <MenuItem value="properties">Cluster</MenuItem>
+              <MenuItem value="cluster">Cluster</MenuItem>
             </Select>
           </FormControl>
         </Box>
@@ -256,7 +256,11 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 3 }}>
           {/* Scatter Plot */}
           <Box sx={{ minWidth: 0 }}>
-            {spaceError && <Alert severity="error" sx={{ mb: 2 }}>{spaceError}</Alert>}
+            {spaceError && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {spaceError}
+              </Alert>
+            )}
 
             {/* Constant height, and the chart mounts only once the projection is
                 ready: ResponsiveContainer measures its parent on mount and does
@@ -275,50 +279,69 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                   </Typography>
                 </Box>
               ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart>
-                  <CartesianGrid stroke={palette.divider} />
-                  <XAxis
-                    stroke={palette.text.secondary}
-                    type="number"
-                    dataKey="x"
-                    name="MDS1"
-                    domain={['dataMin - 0.05', 'dataMax + 0.05']}
-                    tickFormatter={(v: number) => v.toFixed(2)}
-                  />
-                  <YAxis
-                    stroke={palette.text.secondary}
-                    type="number"
-                    dataKey="y"
-                    name="MDS2"
-                    domain={['dataMin - 0.05', 'dataMax + 0.05']}
-                    tickFormatter={(v: number) => v.toFixed(2)}
-                  />
-                  <Tooltip isAnimationActive={false} content={<CustomTooltip />} />
-                  <Scatter
-                    name="Compounds"
-                    data={clusteringData.points}
-                    onClick={handlePointClick}
-                    isAnimationActive={false}
-                    shape={renderPoint}
-                  />
-                </ScatterChart>
-              </ResponsiveContainer>
+                <ResponsiveContainer width="100%" height="100%">
+                  <ScatterChart>
+                    <CartesianGrid stroke={palette.divider} />
+                    <XAxis
+                      stroke={palette.text.secondary}
+                      type="number"
+                      dataKey="x"
+                      name="MDS1"
+                      domain={['dataMin - 0.05', 'dataMax + 0.05']}
+                      tickFormatter={(v: number) => v.toFixed(2)}
+                    />
+                    <YAxis
+                      stroke={palette.text.secondary}
+                      type="number"
+                      dataKey="y"
+                      name="MDS2"
+                      domain={['dataMin - 0.05', 'dataMax + 0.05']}
+                      tickFormatter={(v: number) => v.toFixed(2)}
+                    />
+                    <Tooltip isAnimationActive={false} content={<CustomTooltip />} />
+                    <Scatter
+                      name="Compounds"
+                      data={clusteringData.points}
+                      onClick={handlePointClick}
+                      isAnimationActive={false}
+                      shape={renderPoint}
+                    />
+                  </ScatterChart>
+                </ResponsiveContainer>
               )}
             </Box>
 
-            {colorScheme === 'similarity' && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-              <Typography variant="caption">0</Typography><Box role="img" aria-label="Similarity color scale, 0 to 1" sx={{ width: 120, height: 8, borderRadius: 1, background: 'linear-gradient(90deg, rgb(255,100,0), rgb(0,100,255))' }} /><Typography variant="caption">1 · similarity</Typography>
-            </Box>}
+            {colorScheme === 'similarity' && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                <Typography variant="caption">0</Typography>
+                <Box
+                  role="img"
+                  aria-label="Similarity color scale, 0 to 1"
+                  sx={{
+                    width: 120,
+                    height: 8,
+                    borderRadius: 1,
+                    background: 'linear-gradient(90deg, rgb(255,100,0), rgb(0,100,255))',
+                  }}
+                />
+                <Typography variant="caption">1 · similarity</Typography>
+              </Box>
+            )}
             <Typography variant="body2" color="text.secondary">
-              Select a point or cluster to see its members below. Colors show {
-                colorScheme === 'similarity' ? 'similarity to the query' : 'cluster assignment'
-              }.
+              Select a point or cluster to see its members below. Colors show{' '}
+              {colorScheme === 'similarity' ? 'similarity to the query' : 'cluster assignment'}.
             </Typography>
             {space && (
               <Box component="details" sx={{ mt: 1, color: 'text.secondary' }}>
-                <Box component="summary" sx={{ cursor: 'pointer' }}>Projection method</Box>
-                <Typography variant="caption">MDS of Morgan fingerprint distances (1 − Tanimoto). Nearby points suggest similar structures; distances are approximate. Stress: {space.stress.toFixed(2)}. Butina clusters use Tanimoto ≥ {CLUSTER_CUTOFF}.</Typography>
+                <Box component="summary" sx={{ cursor: 'pointer' }}>
+                  Projection method
+                </Box>
+                <Typography variant="caption">
+                  MDS of Morgan fingerprint distances (1 − Tanimoto). Distances in 2D are
+                  approximate. The projection stress is {space.stress.toFixed(2)}. Each Butina
+                  cluster member has Tanimoto similarity ≥ {CLUSTER_CUTOFF} to its center. This
+                  threshold does not apply to every pair.
+                </Typography>
               </Box>
             )}
           </Box>
@@ -331,17 +354,23 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 
             {clusteringData.clusters.length > 0 ? (
               <Box sx={{ maxHeight: 400, overflowY: 'auto' }}>
-                {clusteringData.clusters.map((cluster) => (
+                {clusteringData.clusters.map(cluster => (
                   <Box
                     key={cluster.id}
                     component="button"
                     type="button"
                     aria-pressed={selectedCluster === cluster.id}
                     aria-controls={selectedCluster === cluster.id ? detailsId : undefined}
-                    onClick={() => setSelectedCluster(current => current === cluster.id ? null : cluster.id)}
+                    onClick={() =>
+                      setSelectedCluster(current => (current === cluster.id ? null : cluster.id))
+                    }
                     sx={{
                       p: 2,
-                      width: '100%', textAlign: 'left', color: 'text.primary', bgcolor: 'background.paper', font: 'inherit',
+                      width: '100%',
+                      textAlign: 'left',
+                      color: 'text.primary',
+                      bgcolor: 'background.paper',
+                      font: 'inherit',
                       border: 1,
                       borderColor: selectedCluster === cluster.id ? 'primary.main' : 'divider',
                       borderRadius: 1,
@@ -367,10 +396,10 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                         {cluster.id}
                       </Avatar>
                       <Box sx={{ flex: 1 }}>
-                        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
-                          <Typography variant="body2">
-                            Cluster {cluster.id}
-                          </Typography>
+                        <Box
+                          sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}
+                        >
+                          <Typography variant="body2">Cluster {cluster.id}</Typography>
                           <Chip
                             label={compoundCount(cluster.compounds.length)}
                             size="small"
@@ -383,9 +412,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                           </Typography>
                           <Typography variant="caption" display="block">
                             Avg MW:{' '}
-                            {cluster.properties.avgMW === null
-                              ? '—'
-                              : `${cluster.properties.avgMW.toFixed(1)} g/mol`}
+                            {cluster.avgMW === null ? '—' : `${cluster.avgMW.toFixed(1)} g/mol`}
                           </Typography>
                         </Box>
                       </Box>
@@ -398,7 +425,6 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                 Nothing to cluster yet.
               </Typography>
             )}
-
           </Box>
         </Box>
 
@@ -413,26 +439,57 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
           {selected && (
             <>
               <Typography variant="body2" color="text.secondary">
-                {compoundCount(selected.compounds.length)} · Scores show Tanimoto similarity to your query.
+                {compoundCount(selected.compounds.length)} · Scores show Tanimoto similarity to your
+                query.
               </Typography>
-              <Box component="ul" aria-label={`Members of cluster ${selected.id}`}
-                sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
-                  listStyle: 'none', p: 0, gap: 1, mt: 1.5, mb: 0 }}>
+              <Box
+                component="ul"
+                aria-label={`Members of cluster ${selected.id}`}
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))',
+                  listStyle: 'none',
+                  p: 0,
+                  gap: 1,
+                  mt: 1.5,
+                  mb: 0,
+                }}
+              >
                 {selected.compounds.map(compound => (
-                  <Box key={compound.chembl_id} component="li" sx={{
-                    borderRadius: 1, p: 1.5, bgcolor: 'action.hover', overflowWrap: 'anywhere',
-                  }}>
-                    <Box sx={{ display: 'flex', gap: 1, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <Box
+                    key={compound.chembl_id}
+                    component="li"
+                    sx={{
+                      borderRadius: 1,
+                      p: 1.5,
+                      bgcolor: 'action.hover',
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        gap: 1,
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                      }}
+                    >
                       <Typography component="span" variant="body2" fontWeight={700}>
                         {compound.chembl_id}
                       </Typography>{' '}
-                      <Typography component="span" variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                      <Typography
+                        component="span"
+                        variant="body2"
+                        sx={{ fontVariantNumeric: 'tabular-nums' }}
+                      >
                         {compound.similarity.toFixed(3)}
                       </Typography>
                     </Box>
-                    {compound.pref_name && <Typography variant="body2" color="text.secondary">
-                      {compound.pref_name}
-                    </Typography>}
+                    {compound.pref_name && (
+                      <Typography variant="body2" color="text.secondary">
+                        {compound.pref_name}
+                      </Typography>
+                    )}
                   </Box>
                 ))}
               </Box>
@@ -442,11 +499,24 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 
         {/* Cluster Statistics */}
         {clusteringData.clusters.length > 0 && (
-          <Box sx={{ mt: 3, p: 2, borderRadius: 1, bgcolor: theme => alpha(theme.palette.primary.main, 0.07) }}>
+          <Box
+            sx={{
+              mt: 3,
+              p: 2,
+              borderRadius: 1,
+              bgcolor: theme => alpha(theme.palette.primary.main, 0.07),
+            }}
+          >
             <Typography variant="subtitle2" component="h5" gutterBottom>
               Clustering Statistics
             </Typography>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' },
+                gap: 2,
+              }}
+            >
               <Box>
                 <Typography variant="body2" color="text.secondary">
                   Total Clusters
