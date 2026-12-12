@@ -2623,3 +2623,30 @@ test('a name search keeps its structural map when the molecule drawing engine is
   assert.equal(await choices.count(), 1);
   assert.match(await choices.first().innerText(), /Avg Similarity: 1\.000/);
 });
+
+test('a phone can read a complete scatter tooltip and select the indicated cluster', async () => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await go('/results?query=Aspirin&type=name');
+  await byRole('tab', 'Analytics').click();
+  const points = page.locator('.recharts-scatter-symbol circle');
+  await points.first().waitFor();
+  const chart = page.locator('.recharts-wrapper').filter({ has: page.locator('.recharts-scatter-symbol') });
+  const popup = chart.locator('.recharts-tooltip-wrapper');
+  for (const index of [0, 8, 27, 49]) {
+    const mark = points.nth(index);
+    await mark.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await mark.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await popup.waitFor();
+    const info = await popup.innerText();
+    if (!index) assert.match(info, /CHEMBL25\b/);
+    const group = info.match(/Cluster: (\d+)/)?.[1];
+    assert.ok(group);
+    await byRole('heading', 'Cluster ' + group + ' Details').waitFor();
+    const tip = await popup.boundingBox();
+    const panel = await chart.boundingBox();
+    assert.ok(tip.x >= panel.x - 1 && tip.x + tip.width <= panel.x + panel.width + 1,
+      'Tooltip extends outside the visible chart by ' + (tip.x + tip.width - panel.x - panel.width) + 'px');
+    await noOverflow();
+  }
+});

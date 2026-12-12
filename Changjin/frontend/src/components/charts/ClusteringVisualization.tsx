@@ -202,7 +202,11 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
     if (active && payload && payload.length) {
       const data = payload[0].payload;
       return (
-        <Box sx={{ bgcolor: 'background.paper', p: 2, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+        <Box sx={{
+          bgcolor: 'background.paper', p: 1.25, border: 1, borderColor: 'divider',
+          borderRadius: 1, maxWidth: 'min(208px, calc(100vw - 150px))',
+          whiteSpace: 'normal', overflowWrap: 'anywhere',
+        }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>
             {data.compound.chembl_id}
           </Typography>
