@@ -2584,3 +2584,23 @@ test('distribution tooltips and chart axes stay legible in dark mode and with re
     await noOverflow();
   }
 });
+
+test('sorting the same compound list does not change its structural clusters', async () => {
+  await go('/results?query=Aspirin&type=name');
+  const summaries = async () => {
+    await byRole('tab', 'Analytics').click();
+    const choices = byRole('button', /Cluster \d+.*compounds?/);
+    await choices.first().waitFor();
+    return choices.allInnerTexts();
+  };
+  const original = await summaries();
+  assert.ok(original.length > 1);
+  for (const sort of ['Molecular weight', 'Compound name']) {
+    await byRole('tab', /Compounds \(/).click();
+    await byRole('combobox', 'Sort by').click();
+    await byRole('option', sort).click();
+    await byRole('button', 'View details').first().waitFor();
+    assert.notEqual(await page.locator('.MuiCard-root').getByText(/^CHEMBL\d+$/).first().innerText(), 'CHEMBL25');
+    assert.deepEqual(await summaries(), original, 'group assignments changed after sorting by ' + sort);
+  }
+});

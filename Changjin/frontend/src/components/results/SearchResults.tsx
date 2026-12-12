@@ -136,7 +136,22 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
         )
       : results.results;
 
-    const hydrated = descriptors.ready ? withLoadedDescriptors(filtered) : filtered;
+    return { ...results, count: filtered.length, results: filtered };
+  }, [filterQuery, results]);
+
+  const summaries = useSubstitutabilitySummaries(textResults?.results ?? []);
+  // Butina resolves equal neighbour counts using input position. Analytics
+  // keeps the original ranking after filtering, independent of the list order.
+  const visibleResults = React.useMemo(() => {
+    if (!onlyIndexed || !textResults) return textResults;
+    const indexed = textResults.results.filter(row => summaries.has(row.chembl_id));
+    return { ...textResults, results: indexed, count: indexed.length };
+  }, [onlyIndexed, textResults, summaries]);
+
+  const listResults = React.useMemo(() => {
+    if (!visibleResults) return null;
+    const rows = visibleResults.results;
+    const hydrated = descriptors.ready ? withLoadedDescriptors(rows) : rows;
     const sorted = [...hydrated].sort((left, right) => {
       if (sortBy === 'name') {
         return (left.pref_name || left.chembl_id).localeCompare(right.pref_name || right.chembl_id);
@@ -149,19 +164,8 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
       return right.similarity - left.similarity;
     });
 
-    return {
-      ...results,
-      count: sorted.length,
-      results: sorted,
-    };
-  }, [filterQuery, results, sortBy, descriptors.ready]);
-
-  const summaries = useSubstitutabilitySummaries(textResults?.results ?? []);
-  const visibleResults = React.useMemo(() => {
-    if (!onlyIndexed || !textResults) return textResults;
-    const indexed = textResults.results.filter(row => summaries.has(row.chembl_id));
-    return { ...textResults, results: indexed, count: indexed.length };
-  }, [onlyIndexed, textResults, summaries]);
+    return { ...visibleResults, results: sorted };
+  }, [visibleResults, sortBy, descriptors.ready]);
 
   const activeFilterEntries = appliedFilters(filters);
 
@@ -302,7 +306,7 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
           </Alert>
         ) : activeTab === 0 ? (
           <ResultsList
-            results={visibleResults}
+            results={listResults}
             isLoading={isLoading}
             onViewDetails={setSelectedCompound}
             currentPage={currentPage}
