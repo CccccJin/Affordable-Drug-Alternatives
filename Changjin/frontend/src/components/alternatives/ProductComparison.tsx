@@ -389,6 +389,7 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
     if (!result || !a || !b || !meta) return;
     const evidence = {
       snapshot,
+      generated: meta.generated,
       sources: meta.sources,
       first: a,
       second: b,

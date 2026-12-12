@@ -11,6 +11,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Navigate, useSearchParams } from 'react-router-dom';
+import { IndexCoverage } from './IndexCoverage';
 import { LookupForm } from './LookupForm';
 import { ComparisonExamples } from './ComparisonExamples';
 import { SnapshotMismatch } from '../../services/api/release';
@@ -187,50 +188,7 @@ const Lookup: React.FC = () => {
   }
 
   const coverage = (
-    <Stack
-      component="aside"
-      aria-label="Index coverage"
-      spacing={0.5}
-      sx={{ mt: 3, mb: 2, color: 'text.secondary' }}
-    >
-      {ob && (
-        <Typography variant="body2">
-          {ob.coverage.groups.toLocaleString()} Orange Book groups ·{' '}
-          {ob.coverage.withAcquisitionCostSaving?.toLocaleString() ?? '—'} with comparable NADAC
-          {ob.coverage.packages != null &&
-            ' · ' + ob.coverage.packages.toLocaleString() + ' surveyed packages'}
-          {ob.sources && ' · FDA file ' + ob.sources.orange_book.date}
-        </Typography>
-      )}
-      {pb && (
-        <Typography variant="body2">
-          {pb.coverage.families ?? '—'} biologic families ·{' '}
-          {pb.coverage.withAcquisitionCostSaving ?? '—'} with comparable NADAC
-          {pb.coverage.packages != null &&
-            ' · ' + pb.coverage.packages.toLocaleString() + ' surveyed packages'}
-          {pb.sources && ' · Purple Book ' + pb.sources.purple_book.date.slice(0, 7)}
-        </Typography>
-      )}
-      {direct && atc.meta && (
-        <Typography variant="body2">
-          {atc.meta.coverage.classes} ATC classes · {atc.meta.coverage.withAcquisitionCost ?? '—'}{' '}
-          with NADAC records
-          {atc.meta.sources && ' · RxNav ' + atc.meta.sources.rxnav.date}
-        </Typography>
-      )}
-      {metadata.some(m => m?.snapshot) && (
-        <Typography variant="caption">
-          CMS NADAC {metadata.find(m => m?.sources)?.sources?.nadac.date} · openFDA NDC{' '}
-          {metadata.find(m => m?.sources)?.sources?.openfda_ndc.date} · snapshot{' '}
-          {metadata.find(m => m?.snapshot)?.snapshot}
-        </Typography>
-      )}
-      {ob && pb && (
-        <Typography variant="caption">
-          Groups, families and ATC classes count different memberships and cannot be added together.
-        </Typography>
-      )}
-    </Stack>
+    <IndexCoverage orange={ob} purple={pb} atc={direct || ingredients.length ? atc.meta : undefined} />
   );
 
   return (

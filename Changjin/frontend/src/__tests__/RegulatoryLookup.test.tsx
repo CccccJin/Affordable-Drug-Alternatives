@@ -193,3 +193,15 @@ it('can recover an old comparison by FDA ID when the original name is no longer 
   expect(screen.getByLabelText('Second product')).toHaveValue('');
   expect(screen.queryByText(/different snapshot/i)).toBeNull();
 });
+
+it('reports the extract date and actual index counts even for a name with no matches', async () => {
+  show('/alternatives?drug=unlisted');
+  await screen.findByText(/no match in the loaded/i);
+  const coverage = screen.getByRole('complementary', { name: 'Index coverage' });
+  expect(coverage).toHaveTextContent('Extract generated ' + drug.meta.generated);
+  expect(coverage).toHaveTextContent(drug.meta.coverage.groups + ' Orange Book groups');
+  expect(coverage).toHaveTextContent(empty.meta.coverage.families + ' biologic families');
+  expect(coverage).toHaveTextContent('cannot be added together');
+  expect(coverage).toHaveTextContent(drug.meta.snapshot);
+  expect(coverage).not.toHaveTextContent(/CMS NADAC\s*·|openFDA NDC\s*·/);
+});

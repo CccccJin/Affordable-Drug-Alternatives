@@ -90,7 +90,7 @@ export const BatchReview = ({ orange, purple }: Props) => {
   };
   const save = () => {
     const sources = { ...orange.meta.sources, ...purple.meta.sources };
-    downloadFile(JSON.stringify({ ...result, sources }), 'review-' + snapshot + '.json', 'application/json');
+    downloadFile(JSON.stringify({ ...result, generated: orange.meta.generated, sources }), 'review-' + snapshot + '.json', 'application/json');
   };
 
   return (

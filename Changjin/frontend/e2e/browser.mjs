@@ -182,6 +182,7 @@ test('a disjoint TE pair is shareable without showing a different product’s pe
   assert.equal(evidence.ruleMeaning, meta.rules.B3.meaning);
   assert.equal(evidence.result.changePercent, null);
   assert.equal(evidence.snapshot, snapshot);
+  assert.equal(evidence.generated, meta.generated);
   assert.equal(evidence.sources.nadac.date, meta.nadac_week);
   assert.match(evidence.links.fda, /fda\.gov/);
   assert.match(evidence.disclaimer, /copay/i);
@@ -296,6 +297,7 @@ test('batch review handles only public IDs locally and compares imported snapsho
   await visible('Not in current index');
   const first = await download('Download review');
   assert.equal(first.snapshot, snapshot);
+  assert.equal(first.generated, meta.generated);
   assert.equal(first.records.length, 3);
   assert.deepEqual(first.excludedRows, [
     { line: 5, reason: 'Invalid product ID' }, { line: 6, reason: 'Duplicate product ID' },
@@ -2423,4 +2425,27 @@ test('unresolvable old links require a deliberate new FDA lookup for either prod
   await visible(/No match in the loaded indexes/i);
   assert.match(await body(), /different snapshot/i);
   assert.equal(await byRole('region', 'Selected product record').count(), 0);
+});
+
+test('each index distinguishes the extract date from source editions and the snapshot ID', async () => {
+  await page.setViewportSize({ width: 320, height: 730 });
+  const pb = (await dataset('biologics.json')).meta;
+  const atc = (await dataset('atc_classes.json')).meta;
+  for (const [url, phrases] of [
+    ['/alternatives', [meta.coverage.groups.toLocaleString('en-US') + ' Orange Book groups',
+      pb.coverage.families + ' biologic families', 'Purple Book ' + pb.sources.purple_book.date.slice(0, 7)]],
+    ['/alternatives?view=review', ['Orange Book groups', 'biologic families']],
+    ['/alternatives?view=atc&drug=C10AA', [atc.coverage.classes + ' ATC classes', 'RxNav ' + atc.sources.rxnav.date]],
+    ['/alternatives?drug=Lipitor', ['FDA file ' + meta.sources.orange_book.date]],
+  ]) {
+    await go(url);
+    const coverage = byRole('complementary', 'Index coverage');
+    await coverage.waitFor();
+    const value = await coverage.innerText();
+    for (const phrase of [...phrases, 'Extract generated ' + meta.generated, snapshot,
+      'CMS NADAC ' + meta.sources.nadac.date, 'openFDA NDC ' + meta.sources.openfda_ndc.date]) {
+      assert.ok(value.includes(phrase), url + ' missing ' + phrase);
+    }
+    await noOverflow();
+  }
 });
