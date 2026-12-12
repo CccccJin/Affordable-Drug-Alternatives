@@ -365,13 +365,12 @@ class Report:
                f"{pct(ab_capable, rx_all)} |")
         self.w(f"| reach a Purple Book biologic | {rx_pb:,} | {pct(rx_pb, rx_all)} |")
         self.w()
-        self.w("An RXCUI outside these sets is not a silent failure. Where ATC relates "
-               "the substances the module returns grade **C**; where nothing does, it "
-               "returns a grade **U** rule naming the source that is missing -- `U1` "
-               "when the FDA listings describe the concept but WHO has not classified "
-               "it, `U2` when none of these sources describes it at all. Neither is a "
-               "**D**, which would assert that the pair was checked and found "
-               "unrelated. The specific reason is recorded in the evidence chain.")
+        self.w("These counts measure mappings, before checking the exact product pair. "
+               "A missing identifier (`U0`), a missing ATC mapping (`U1`) or no FDA "
+               "or ATC mapping (`U2`) may prevent adjudication. `U3` marks an unverified "
+               "biologic presentation. `U4` records insufficient product or ingredient "
+               "identity despite classification information. Each gap is reported "
+               "separately from an established `D1` or `D2` finding.")
         self.w()
 
     def nadac(self):

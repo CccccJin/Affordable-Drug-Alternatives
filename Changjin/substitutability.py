@@ -11,26 +11,23 @@ boolean.
     'A'
     >>> print(v.explain())
 
-Grades
-------
-==== =========================================================================
- A   FDA-rated therapeutically equivalent (Orange Book ``AB*``), or an
-     FDA-designated *interchangeable* biologic (Purple Book ``351(k)
-     Interchangeable``).  A pharmacist may substitute without calling the
-     prescriber, subject to state substitution law.
- B   Same active ingredient and dosage form, but no FDA equivalence finding:
-     a ``B*`` rating, an unrated product, mismatched ``AB<n>`` subgroups, or a
-     biosimilar that is not interchangeable.  Prescriber authorisation needed.
- C   Different active ingredient, therapeutically related via WHO ATC --
-     level-5 substance class (salt/ester variants) or level-4 chemical
-     subgroup.  A prescribing decision, not a substitution.
- D   Both concepts are described by these sources, and nothing relates them.
- U   Not adjudicated.  A source needed to answer is missing -- the identifier
-     did not resolve (``U0``), WHO has not classified one side (``U1``), or
-     none of these sources describes it (``U2``).  This is a gap in coverage,
-     not a finding about the pair, and it is deliberately not a position on
-     the A-B-C-D axis.  See ``docs/adr/0002-unknown-is-not-a-grade-d.md``.
-==== =========================================================================
+Rule families
+-------------
+Use the full rule ID when displaying a result.
+
+* A0 identifies the same concept. A1 and A2 describe supported Orange Book
+  findings. A3 describes a verified interchangeable biologic and its reference.
+* B1 to B7 describe specific reasons automatic substitution is unsupported.
+* C1 and C2 describe ingredient or classification relationships requiring review.
+* D1 identifies distinct ingredients in unrelated subgroups. D2 cites products
+  on separate FDA pathways.
+* U0 means the identifier did not resolve. U1 marks a missing ATC mapping.
+  U2 marks an absent FDA and ATC mapping. U3 preserves a license finding when
+  specific presentations cannot be matched. U4 marks insufficient product or
+  ingredient identity despite classification information.
+
+Consult a pharmacist or prescriber about an individual prescription and local
+rules. See the rationale in docs/adr/0002, 0003 and 0004.
 
 Data sources
 ------------
@@ -123,7 +120,7 @@ def _cmd_judge(args):
         print(verdict.explain())
 
 
-#: Worked examples, one per grading rule, used by the ``demo`` subcommand.
+#: Worked examples for the ``demo`` subcommand.
 DEMO_CASES = [
     ("617311", "617320", "atorvastatin 40 MG generic vs Lipitor"),
     ("2563977", "285018", "Semglee vs Lantus (interchangeable biologic)"),
@@ -137,15 +134,15 @@ DEMO_CASES = [
 
 
 def _cmd_demo(args):
-    """Adjudicate one worked example per grading rule."""
+    """Use the same identifiers as the evidence export."""
     adj = Adjudicator(offline=args.offline)
-    print(f"{'GRADE':<7} {'CASE':<52} RULE")
+    print(f"{'RULE':<7} {'CASE':<52} FINDING")
     print("-" * 100)
     for a, b, desc in DEMO_CASES:
         v = adj.judge(a, b)
-        print(f"{v.grade + v.rule_id:<7} {desc:<52} {v.label[:44]}")
+        print(f"{v.rule_id:<7} {desc:<52} {v.label}")
     print()
-    print("Full evidence chain for any pair:")
+    print("Inspect the evidence for one pair")
     print(f"  python substitutability.py judge {DEMO_CASES[4][0]} {DEMO_CASES[4][1]}")
 
 
@@ -175,7 +172,7 @@ def main(argv=None):
     j.add_argument("--offline", action="store_true", help="use only cached RxNav data")
     j.set_defaults(func=_cmd_judge)
 
-    d = sub.add_parser("demo", help="adjudicate one worked example per grading rule")
+    d = sub.add_parser("demo", help="show adjudicated example pairs with rule identifiers")
     d.add_argument("--offline", action="store_true", help="use only cached RxNav data")
     d.set_defaults(func=_cmd_demo)
 

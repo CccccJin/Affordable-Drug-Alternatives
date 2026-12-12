@@ -165,6 +165,11 @@ def test_symmetry(adj):
 def test_identical_rxcui_is_grade_a(adj):
     v = adj.judge("617311", "617311")
     assert (v.grade, v.rule_id) == ("A", "A0")
+    assert "trivially substitutable" not in v.explain()
+    assert "two distinct FDA products" in v.explain()
+    assert "pharmacist" in v.action.lower()
+    assert "state" in v.action.lower()
+    assert "substitute directly" not in v.action.lower()
 
 
 @needs_db
@@ -220,7 +225,7 @@ EXPECTED_RULES = {
     "D1": "D", "D2": "D",
     # Gaps in what can be adjudicated, not findings about the pair. See
     # docs/adr/0002-unknown-is-not-a-grade-d.md.
-    "U0": "U", "U1": "U", "U2": "U", "U3": "U",
+    "U0": "U", "U1": "U", "U2": "U", "U3": "U", "U4": "U",
 }
 
 
@@ -290,6 +295,7 @@ EXPECTED_ACTION_GROUPS = {
     # Each gap leaves the reader a different next step, so none of them can
     # share a sentence with another.
     frozenset({"U0"}), frozenset({"U1"}), frozenset({"U2"}), frozenset({"U3"}),
+    frozenset({"U4"}),
 }
 
 
@@ -374,6 +380,19 @@ def test_a_side_with_no_atc_but_an_fda_record_cannot_be_classified(adj, monkeypa
     _blanked(adj, monkeypatch, "308191", atc=())
     v = adj.judge("617311", "308191")
     assert v.grade == "U" and v.rule_id == "U1", v.explain()
+    assert "WHO has not" not in v.action
+    assert "available records" in v.action
+
+
+@needs_db
+def test_combination_and_its_component_do_not_share_product_identity(adj):
+    for pair in [("1000000", "197361"), ("197361", "1000000")]:
+        result = adj.judge(*pair)
+        assert result.rule_id == "U1", result.explain()
+        assert "1000000" in result.label
+        assert "combination" in result.action
+        assert "C08CA01" not in [
+            e.value for e in result.evidence if e.record == "1000000" and "ATC" in e.source]
 
 
 @needs_db
@@ -529,3 +548,16 @@ def test_the_disclaimer_is_named_for_what_it_holds():
     meta = json.loads(path.read_text(encoding="utf-8"))["meta"]
     assert "NADAC" in meta["cost_disclaimer"]
     assert meta["cost_basis"] == "acquisition_cost"
+
+@needs_db
+def test_cli_and_explanation_use_the_catalogue_rule_id_without_prefixes(capsys, adj):
+    import substitutability
+    substitutability.main(["demo", "--offline"])
+    output = capsys.readouterr().out.splitlines()
+    assert output[0].split()[0] == "RULE"
+    assert [line.split()[0] for line in output[2:2 + len(CASES)]] == [case[3] for case in CASES]
+    for first, second, _, rule, _ in CASES:
+        result = adj.judge(first, second)
+        assert result.explain().startswith(rule + " · ")
+        assert result.action in result.explain()
+        assert result.to_dict()["rule_id"] == rule

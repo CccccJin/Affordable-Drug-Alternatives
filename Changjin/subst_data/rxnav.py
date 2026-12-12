@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.error
@@ -42,6 +43,11 @@ PRODUCT_TTYS = ("SCD", "SBD", "GPCK", "BPCK")
 INGREDIENT_TTYS = ("IN", "PIN", "MIN")
 
 
+def usable_atc(code: object) -> bool:
+    """Accept ATC subgroups (level 4) and substances (level 5) only."""
+    return isinstance(code, str) and bool(re.fullmatch(r"[A-Z][0-9]{2}[A-Z]{2}(?:[0-9]{2})?", code))
+
+
 @dataclass
 class Concept:
     """A normalised RxNorm concept plus everything the grader needs from it."""
@@ -55,7 +61,7 @@ class Concept:
     products: tuple[str, ...] = ()           # SCD/SBD rxcuis reachable from here
     dose_forms: tuple[str, ...] = ()         # DF names
     strengths: tuple[str, ...] = ()          # SCDC names, carry the strength text
-    atc: tuple[str, ...] = ()                # ATC level-5 codes e.g. C10AA05
+    atc: tuple[str, ...] = ()                # e.g. C10AA (level 4) or C10AA05 (level 5)
     ndc9: tuple[str, ...] = ()               # canonical 9-digit NDCs
     source: str = "RxNav"
     found: bool = True
@@ -63,7 +69,19 @@ class Concept:
 
     def atc4(self) -> tuple[str, ...]:
         """ATC level-4 chemical subgroups (first 5 chars of a level-5 code)."""
-        return tuple(sorted({c[:5] for c in self.atc if len(c) >= 5}))
+        return tuple(sorted({c[:5] for c in self.atc if usable_atc(c)}))
+
+
+def _atc_sources(rxcui: str, ingredients) -> tuple[str, ...]:
+    """Only a single active can supply a product's missing ATC code.
+
+    A combination needs its own code. Falling back to the first ingredient
+    would classify the entire product under a single component.
+    """
+    unique = set(ingredients)
+    if len(unique) == 1 and rxcui not in unique:
+        return rxcui, next(iter(unique))
+    return (rxcui,)
 
 
 class _Cache:
@@ -187,12 +205,15 @@ class RxNavREST:
             return tuple(sorted({c["name"] for c in groups.get(tty, []) if c.get("name")}))
 
         ingredients = cuis("IN")
+        precise = cuis("PIN")
         ing_names = names("IN")
-        # A concept that *is* an ingredient is not returned in its own related set.
-        if props.get("tty") in INGREDIENT_TTYS and rxcui not in ingredients:
-            ingredients = tuple(sorted(set(ingredients) | {rxcui}))
+        # A precise ingredient and a multi-ingredient concept are not extra INs.
+        if props.get("tty") == "IN":
+            ingredients = (rxcui,)
             if props.get("name"):
-                ing_names = tuple(sorted(set(ing_names) | {props["name"]}))
+                ing_names = (props["name"],)
+        elif props.get("tty") == "PIN":
+            precise = (rxcui,)
 
         if props.get("tty") in PRODUCT_TTYS:
             # A dispensable-product concept stands for itself. Expanding an SBD
@@ -203,7 +224,7 @@ class RxNavREST:
         else:
             products = tuple(sorted(set(cuis("SCD")) | set(cuis("SBD"))))
 
-        atc = self._atc_codes(rxcui, ingredients, prov)
+        atc = self._atc_codes(rxcui, () if props.get("tty") == "MIN" else ingredients, prov)
         ndc9 = self._ndcs(products, prov)
 
         return Concept(
@@ -212,7 +233,7 @@ class RxNavREST:
             tty=props.get("tty"),
             ingredients=ingredients,
             ingredient_names=ing_names,
-            precise_ingredients=cuis("PIN"),
+            precise_ingredients=precise,
             products=products,
             dose_forms=names("DF"),
             strengths=names("SCDC"),
@@ -223,25 +244,26 @@ class RxNavREST:
         )
 
     def _atc_codes(self, rxcui, ingredients, prov) -> tuple[str, ...]:
-        """ATC level-5 codes, looked up on the ingredient when the product has none.
+        """ATC mappings, with a single-ingredient fallback.
 
         RxNorm attaches ATC codes at the ingredient level, so a SCD/SBD rxcui
         usually has to be walked back to its IN before a code appears.
         """
         found: set[str] = set()
-        for cui in (rxcui, *ingredients):
+        for cui in _atc_sources(rxcui, ingredients):
             payload = self._get(f"rxcui/{cui}/allProperties.json", prop="codes")
             concepts = (payload.get("propConceptGroup") or {}).get("propConcept") or []
             codes = {
                 c["propValue"]
                 for c in concepts
-                if c.get("propName") == "ATC" and c.get("propValue")
+                if c.get("propName") == "ATC" and usable_atc(c.get("propValue"))
             }
             if codes:
                 found |= codes
                 prov.append(
                     {
                         "source": "WHO ATC via RxNorm/RxNav",
+                        "record": cui,
                         "endpoint": f"/REST/rxcui/{cui}/allProperties.json?prop=codes",
                         "field": "propConcept[propName=ATC].propValue",
                         "value": ", ".join(sorted(codes)),
@@ -308,7 +330,7 @@ class RxNormRRF:
                 rxcui, sab, tty, code, string = f[0], f[11], f[12], f[13], f[14]
                 if sab == "RXNORM" and rxcui not in self.names:
                     self.names[rxcui] = (string, tty)
-                if sab == "ATC" and code:
+                if sab == "ATC" and usable_atc(code):
                     self.atc.setdefault(rxcui, set()).add(code)
 
         if self.sat.exists():
@@ -350,18 +372,23 @@ class RxNormRRF:
 
         related = self.rels.get(rxcui, set())
         ingredients, products, strengths, dose_forms = set(), set(), set(), set()
+        precise = set()
         for rela, other in related:
             otty = self.names.get(other, ("", ""))[1]
-            if otty in ("IN", "PIN", "MIN"):
+            if otty == "IN":
                 ingredients.add(other)
+            elif otty == "PIN":
+                precise.add(other)
             elif otty in PRODUCT_TTYS and tty not in PRODUCT_TTYS:
                 products.add(other)
             elif otty == "SCDC":
                 strengths.add(self.names[other][0])
             elif otty == "DF":
                 dose_forms.add(self.names[other][0])
-        if tty in INGREDIENT_TTYS:
-            ingredients.add(rxcui)
+        if tty == "IN":
+            ingredients = {rxcui}
+        elif tty == "PIN":
+            precise = {rxcui}
         if tty in PRODUCT_TTYS:
             products = {rxcui}          # see RxNavREST.concept for the rationale
         if related:
@@ -375,12 +402,13 @@ class RxNormRRF:
             )
 
         atc: set[str] = set()
-        for cui in (rxcui, *sorted(ingredients)):
+        for cui in _atc_sources(rxcui, () if tty == "MIN" else ingredients):
             if self.atc.get(cui):
                 atc |= self.atc[cui]
                 prov.append(
                     {
                         "source": "WHO ATC via RXNCONSO.RRF (SAB=ATC)",
+                        "record": cui,
                         "endpoint": str(self.conso.name),
                         "field": "CODE where SAB='ATC'",
                         "value": ", ".join(sorted(self.atc[cui])),
@@ -397,11 +425,12 @@ class RxNormRRF:
             name=name,
             tty=tty,
             ingredients=tuple(sorted(ingredients)),
+            precise_ingredients=tuple(sorted(precise)),
             ingredient_names=tuple(sorted(self.names[i][0] for i in ingredients if i in self.names)),
             products=tuple(sorted(products)),
             dose_forms=tuple(sorted(dose_forms)),
             strengths=tuple(sorted(strengths)),
-            atc=tuple(sorted(c for c in atc if len(c) == 7)) or tuple(sorted(atc)),
+            atc=tuple(sorted(atc)),
             ndc9=tuple(sorted(ndc9)),
             source=self.source,
             provenance=prov,

@@ -37,14 +37,15 @@ def resolve(ingredients: dict, backend=None, limit: int | None = None) -> dict:
         name = meta["base"] or meta["ingredient"]
         payload = backend._get("rxcui.json", name=name, search="2")
         ids = (payload.get("idGroup") or {}).get("rxnormId") or []
-        if not ids:
+        if (not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str)
+                or not ids[0].isascii() or not ids[0].isdecimal()):
             out[key] = {"rxcui": None, "atc": [], "atc4": []}
             continue
         rxcui = ids[0]
         props = backend._get(f"rxcui/{rxcui}/allProperties.json", prop="codes")
         concepts = (props.get("propConceptGroup") or {}).get("propConcept") or []
         atc = sorted({c["propValue"] for c in concepts
-                      if c.get("propName") == "ATC" and c.get("propValue")})
+                      if c.get("propName") == "ATC" and rxnav.usable_atc(c.get("propValue"))})
         out[key] = {
             "rxcui": rxcui,
             "atc": atc,

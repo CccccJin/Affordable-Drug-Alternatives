@@ -265,3 +265,25 @@ def test_the_class_rule_does_not_share_its_action_with_c1(atc_pkl, priced_db):
     from subst_data.grade import RULE_CATALOGUE
     entry = build(atc_pkl, priced_db)["meta"]["rules"]["C2"]
     assert entry["action"] != RULE_CATALOGUE["C1"].action
+
+def test_export_does_not_silently_choose_the_first_of_multiple_rxnorm_ids(tmp_path, priced_db):
+    from subst_data.ingredient_atc import resolve
+
+    class Lookup(FakeBackend):
+        def _get(self, path, **params):
+            if path == "rxcui.json":
+                names = {"DRUG A": ["1"], "DRUG B": ["2"], "AMBIGUOUS": ["3", "4"]}
+                return {"idGroup": {"rxnormId": names[params["name"]]}}
+            if path.endswith("/allProperties.json"):
+                return {"propConceptGroup": {"propConcept": [
+                    {"propName": "ATC", "propValue": "C10AA05"},
+                    {"propName": "ATC", "propValue": "N06AB?"}]}}
+            return super()._get(path, **params)
+
+    ingredients = {key: {"base": key, "ingredient": key}
+                   for key in ("DRUG A", "DRUG B", "AMBIGUOUS")}
+    path = tmp_path / "atc.pkl"
+    path.write_bytes(pickle.dumps(resolve(ingredients, backend=Lookup())))
+    groups = build(path, priced_db)["groups"]
+    assert [g["c"] for g in groups] == ["C10AA"]
+    assert [m["i"] for m in groups[0]["mem"]] == ["DRUG A", "DRUG B"]

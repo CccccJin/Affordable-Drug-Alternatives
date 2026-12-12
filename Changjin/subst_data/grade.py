@@ -1,22 +1,8 @@
 """Graded substitutability adjudication with a per-field evidence chain.
 
-Grades
-------
-``A``  FDA-rated therapeutically equivalent (Orange Book ``AB*``) or FDA-designated
-       *interchangeable* biologic (Purple Book ``351(k) Interchangeable``).
-       A pharmacist may substitute without contacting the prescriber, subject to
-       state substitution law.
-``B``  Same active ingredient and dosage form, but FDA has **not** granted
-       therapeutic equivalence -- a ``B*`` rating, an unrated product, or two
-       products sitting in different ``AB<n>`` subgroups.  Not auto-substitutable.
-``C``  Different active ingredient, but therapeutically related through WHO ATC
-       (same level-5 substance class, or same level-4 chemical subgroup).
-       Requires a prescribing decision.
-``D``  Both concepts are described by the authoritative sources, and nothing
-       relates them.
-``U``  Not adjudicated: a source needed to answer is missing. Not a position on
-       the A-B-C-D axis -- it says the question could not be answered, where
-       ``D`` says it was answered "no".
+The rule catalogue defines the grade, label, action and meaning of every
+result. See ``substitutability.py`` for the rule families and ``docs/adr/``
+for how gaps in the available evidence are handled.
 
 Every verdict carries :class:`Evidence` rows naming the source file, the record
 key and the exact field the conclusion was drawn from, so a reviewer can open
@@ -103,8 +89,9 @@ def _catalogue(*rules: Rule) -> dict:
 #: `C2` is a different drug of the same class, so they ask the reader to do
 #: different things and each writes its own.
 _ACTION = {
-    "A": "Pharmacist may substitute directly (subject to state substitution law).",
-    "B": "Not automatically substitutable; prescriber authorisation required.",
+    "A": "Ask a pharmacist to verify the products, prescription and applicable state "
+         "rules before any substitution.",
+    "B": "Do not assume automatic substitution. Ask a prescriber to review the pair.",
     "D": "No substitutability relationship established.",
 }
 
@@ -160,9 +147,8 @@ RULE_CATALOGUE = _catalogue(
     Rule("B5", "B",
          "two 351(k) follow-on biologics of the same reference product",
          _ACTION["B"],
-         "Each follow-on is rated against the reference product and against "
-         "nothing else, so two follow-ons are not interchangeable with one "
-         "another however interchangeable each is with the reference."),
+         "Both follow-ons name the same reference product. Those findings do "
+         "not establish interchangeability between the two follow-ons."),
     Rule("B6", "B",
          "same biologic proper name under separate BLAs, no 351(k) link",
          _ACTION["B"],
@@ -176,10 +162,9 @@ RULE_CATALOGUE = _catalogue(
     Rule("C1", "C",
          "same WHO ATC level-5 substance class, different active ingredient "
          "(typically a salt, ester or isomer variant)",
-         "One substance in another form: a prescriber must confirm the dose "
-         "conversion before switching.",
-         "One substance in two forms. Salt and ester forms differ in "
-         "bioavailability, so a prescriber must confirm the dose conversion."),
+         "Ask a prescriber to review the formulations and any dose conversion.",
+         "The products share a base ingredient but have different precise "
+         "ingredient identifiers. The formulation may affect availability and release."),
     Rule("C2", "C",
          "same WHO ATC level-4 chemical subgroup, different substance",
          "Ask a prescriber to assess any therapeutic interchange and review the dose.",
@@ -203,25 +188,24 @@ RULE_CATALOGUE = _catalogue(
          "try again.",
          "Nothing could be looked up, so no source was consulted."),
     Rule("U1", "U",
-         "RXCUI {rxcui} carries no ATC code, so the pair cannot be compared "
-         "by class",
-         "Not adjudicated: WHO has not classified one of these, so no "
-         "class comparison is possible.",
-         "The drug is described by the FDA sources but WHO has not filed it "
-         "under a chemical subgroup, which is what a class comparison needs."),
+         "no verified ATC code for RXCUI {rxcui} in the available records",
+         "The available records cannot establish a class comparison. Check "
+         "the ATC mapping for the full product, including every component of a combination.",
+         "An FDA product was found, but the ATC mapping needed to compare classes is missing."),
     Rule("U2", "U",
-         "RXCUI {rxcui} appears in none of the sources this module "
-         "adjudicates from",
-         "Not adjudicated: this product is outside the sources consulted "
-         "here.",
-         "Neither the FDA listings nor the WHO classification describes this "
-         "concept, so there is nothing to compare the other side against."),
+         "no verified FDA product or ATC mapping for RXCUI {rxcui}",
+         "Check the product identifier and source coverage before comparing this pair.",
+         "These records could not link the concept to an FDA product or an ATC code."),
     Rule("U3", "U",
          "Purple Book license relationship only, presentation match unverified",
          "Check the marketed strength, dosage form, route and device for both "
          "products with a pharmacist or prescriber.",
          "The selected presentations differ or are incomplete. The license "
          "finding alone cannot establish a match for this pair."),
+    Rule("U4", "U",
+         "ATC information without a verified product or ingredient relationship",
+         "Check the complete active ingredient list and the FDA product identifiers.",
+         "The available classification cannot establish the identity of both products."),
 )
 
 _UNIT_TO_MG = {"MG": 1.0, "G": 1000.0, "GM": 1000.0, "MCG": 0.001, "UG": 0.001, "NG": 1e-6}
@@ -266,16 +250,16 @@ class Verdict:
 
     def explain(self) -> str:
         lines = [
-            f"Grade {self.grade}  ({self.rule_id}: {self.label})",
+            f"{self.rule_id} · {self.label}",
             f"  {self.rxcui_a} {self.name_a or '?'}",
             f"  {self.rxcui_b} {self.name_b or '?'}",
-            f"  action     : {self.action}",
-            f"  confidence : {self.confidence}",
+            f"  {self.action}",
+            f"  Evidence confidence · {self.confidence}",
         ]
         if self.caveats:
-            lines.append("  caveats    :")
+            lines.append("  Limitations")
             lines += [f"    ! {c}" for c in self.caveats]
-        lines.append("  evidence chain:")
+        lines.append("  Evidence")
         lines += [f"    {i + 1}. {e}" for i, e in enumerate(self.evidence)]
         return "\n".join(lines)
 
@@ -605,7 +589,7 @@ class Adjudicator:
 
         for p in concept.provenance:
             side.evidence.append(Evidence(
-                source=p["source"], file=p["endpoint"], record=rxcui,
+                source=p["source"], file=p["endpoint"], record=p.get("record", rxcui),
                 field=p["field"], value=str(p["value"])))
 
         if not concept.found:
@@ -766,7 +750,8 @@ class Adjudicator:
 
         if a.rxcui == b.rxcui:
             return verdict("A0",
-                           caveats=["Same RXCUI on both sides -- trivially substitutable."])
+                           caveats=["The same RXCUI was entered twice. This result does not "
+                                    "compare two distinct FDA products."])
 
         # Biologics are governed by the Purple Book, not the Orange Book.
         if a.is_biologic or b.is_biologic:
@@ -974,28 +959,26 @@ class Adjudicator:
     # -- Purple Book branch ------------------------------------------------
     def _judge_biologic(self, a: Side, b: Side, verdict):
         if not (a.pb_rows and b.pb_rows):
-            # One side is a biologic, the other is not: no equivalence pathway.
             other = b if a.is_biologic else a
             bio = a if a.is_biologic else b
-            # `D2` asserts what the other side *is* -- a small molecule, which
-            # no pathway connects to a biologic. That rests on some source
-            # describing it. Where none does, the pair is a gap like any other,
-            # and answering `D2` would be the conflation `U*` exists to end.
-            if not other.concept.atc and not other.ob_rows and not other.pb_rows:
-                return verdict("U2", fmt={"rxcui": other.rxcui},
-                               caveats=[f"RXCUI {other.rxcui} is described by none "
-                                        "of these sources, so what it is cannot be "
-                                        "established."])
+            row = bio.pb_rows[0]
+            license_ev = Evidence("FDA Purple Book", "purplebook.csv", row["bla_no"],
+                                  "License Type", row["license_type"])
+            if not other.ob_rows:
+                if not other.concept.atc:
+                    return verdict("U2", fmt={"rxcui": other.rxcui}, extra=[license_ev],
+                                   caveats=[f"No verified source mapping for RXCUI {other.rxcui}."])
+                # An ATC code can describe a biologic too. A missing BLA link
+                # cannot establish the other concept's FDA approval pathway.
+                return verdict(
+                    "U4", extra=[license_ev, self._atc_evidence(other, other.concept.atc)],
+                    caveats=[f"RXCUI {other.rxcui} has an ATC mapping but no matched FDA "
+                             "product. Its regulatory pathway is unknown."])
+            ob = other.ob_rows[0]
             return verdict(
-                "D2",
-                extra=[Evidence(
-                    "FDA Purple Book", "purplebook.csv",
-                    bio.pb_rows[0]["bla_no"], "License Type",
-                    bio.pb_rows[0]["license_type"],
-                    "biologics and small-molecule drugs have no common "
-                    "equivalence pathway")],
-                caveats=[f"RXCUI {other.rxcui} has no Purple Book licence; "
-                         "no FDA equivalence determination is possible."])
+                "D2", extra=[license_ev, self._ob_ev(ob, "Appl_No", ob["appl_no"])],
+                caveats=["The Orange Book product and the Purple Book license follow "
+                         "different FDA pathways."])
 
         best = gap = None
         for ra in a.pb_rows:
@@ -1108,6 +1091,27 @@ class Adjudicator:
         return None
 
     # -- ATC branch --------------------------------------------------------
+    def _ingredient_evidence(self, side: Side) -> Evidence:
+        source = ("RXNREL.RRF" if isinstance(self.rx, rxnav.RxNormRRF)
+                  else f"/REST/rxcui/{side.rxcui}/related.json?tty=IN+PIN+MIN+SCD+SBD+SCDC+DF")
+        return Evidence(
+            "RxNorm", source, side.rxcui, "Ingredient identifiers",
+            f"IN={sorted(side.concept.ingredients)} PIN={sorted(side.concept.precise_ingredients)}")
+
+    def _atc_evidence(self, side: Side, codes) -> Evidence:
+        mapping = next((p for p in side.concept.provenance if "ATC" in p["source"]), {})
+        record = mapping.get("record", side.rxcui)
+        source = mapping.get("endpoint") or (
+            "RXNCONSO.RRF" if isinstance(self.rx, rxnav.RxNormRRF)
+            else f"/REST/rxcui/{record}/allProperties.json?prop=codes")
+        levels = {"5" if len(code) == 7 else "4" for code in codes}
+        field = "ATC levels 4 and 5" if len(levels) > 1 else "ATC level " + next(iter(levels))
+        return Evidence(
+            source="WHO ATC (via RxNorm)", file=source,
+            record=record, field=field,
+            value=", ".join(sorted(codes)),
+            note=f"RXCUI {side.rxcui} ({side.concept.name or 'unnamed concept'})")
+
     def _judge_atc(self, a: Side, b: Side, verdict):
         atc_a, atc_b = set(a.concept.atc), set(b.concept.atc)
 
@@ -1117,58 +1121,48 @@ class Adjudicator:
         # different products with different release profiles, so the
         # "different active ingredient" test has to run at PIN level.
         pin_a, pin_b = set(a.concept.precise_ingredients), set(b.concept.precise_ingredients)
-        shares_base = bool(set(a.concept.ingredients) & set(b.concept.ingredients))
-        distinct_salt = bool(pin_a and pin_b and not (pin_a & pin_b))
-        same_ingredient = shares_base and not distinct_salt
+        bases_a, bases_b = set(a.concept.ingredients), set(b.concept.ingredients)
+        same_base = bool(bases_a and bases_a == bases_b)
+        distinct_salt = (same_base and len(bases_a) == len(pin_a) == len(pin_b) == 1
+                         and pin_a != pin_b and not (a.is_biologic or b.is_biologic))
+        same_ingredient = same_base and pin_a == pin_b
 
-        def atc_ev(side, codes, level):
-            return Evidence(
-                source="WHO ATC (via RxNorm)",
-                file="RXNCONSO.RRF SAB='ATC'" if isinstance(self.rx, rxnav.RxNormRRF)
-                     else f"/REST/rxcui/{side.rxcui}/allProperties.json?prop=codes",
-                record=side.rxcui, field=f"ATC level {level}",
-                value=", ".join(sorted(codes)),
-                note=side.concept.name or "")
-
-        shared5 = atc_a & atc_b
-        if shared5:
-            if same_ingredient:
+        if atc_a and atc_b:
+            shared5 = {code for code in atc_a & atc_b if len(code) == 7}
+            evidence = [self._atc_evidence(a, atc_a), self._atc_evidence(b, atc_b),
+                        self._ingredient_evidence(a), self._ingredient_evidence(b)]
+            if shared5 and same_ingredient:
                 return verdict(
-                    "B7",
-                    extra=[atc_ev(a, shared5, 5), atc_ev(b, shared5, 5)],
-                    caveats=["No therapeutic-equivalence rating was found for this pair; "
-                             "they may differ in dosage form, strength or route."],
+                    "B7", extra=evidence,
+                    caveats=["No therapeutic-equivalence rating was found for this pair. "
+                             "The products may differ in dosage form, strength or route."],
                     confidence="medium")
-            salt_ev = []
-            if distinct_salt:
-                salt_ev = [Evidence(
-                    source="RxNorm", file=f"/REST/rxcui/{a.rxcui}/related.json?tty=PIN",
-                    record=f"{a.rxcui} vs {b.rxcui}", field="precise ingredient (PIN)",
-                    value=f"{sorted(pin_a)} vs {sorted(pin_b)}",
-                    note="same base ingredient (IN) but a different salt/ester form")]
-            return verdict(
-                "C1",
-                extra=[atc_ev(a, shared5, 5), atc_ev(b, shared5, 5),
-                       Evidence("WHO ATC", "ATC index", ", ".join(sorted(shared5)),
-                                "level-5 code", ", ".join(sorted(shared5)),
-                                "identical level-5 code with different RxNorm ingredients "
-                                "indicates differing salt/ester forms of one substance")] + salt_ev,
-                caveats=["Salt and ester forms can differ in bioavailability and release "
-                         "profile; a prescriber must confirm the dose conversion."],
-                confidence="high")
+            if shared5 and distinct_salt:
+                return verdict(
+                    "C1", extra=evidence,
+                    caveats=["Review the precise ingredients, dose and release profile "
+                             "with the prescriber."])
+            # A substance can have more than one code. Product classifications
+            # alone cannot establish distinct ingredients or a salt relationship.
+            if (shared5 or not bases_a or not bases_b or bases_a & bases_b or pin_a & pin_b):
+                return verdict(
+                    "U4", extra=evidence,
+                    caveats=["The ATC codes and available ingredient identifiers do not "
+                             "establish a specific relationship between these formulations."])
 
-        shared4 = set(a.concept.atc4()) & set(b.concept.atc4())
-        if shared4:
+            shared4 = set(a.concept.atc4()) & set(b.concept.atc4())
+            if shared4:
+                return verdict(
+                    "C2",
+                    extra=evidence + [Evidence(
+                        "WHO ATC", "ATC index", ", ".join(sorted(shared4)),
+                        "level-4 subgroup", ", ".join(sorted(shared4)),
+                        "classification only")],
+                    caveats=["This classification alone does not support substitution."])
+
             return verdict(
-                "C2",
-                extra=[atc_ev(a, {c for c in atc_a}, "4 (from 5)"),
-                       atc_ev(b, {c for c in atc_b}, "4 (from 5)"),
-                       Evidence("WHO ATC", "ATC index", ", ".join(sorted(shared4)),
-                                "level-4 chemical subgroup", ", ".join(sorted(shared4)),
-                                "therapeutic-class relation only; no bioequivalence implied")],
-                caveats=["Class members differ in potency and dosing; "
-                         "this is a therapeutic-interchange decision, not a substitution."],
-                confidence="high")
+                "D1", extra=evidence,
+                caveats=["The recorded ingredients and ATC subgroups are distinct."])
 
         why = []
         if not atc_a:
@@ -1181,20 +1175,15 @@ class Adjudicator:
             why.append(f"RXCUI {b.rxcui} maps to no Orange/Purple Book product")
         # A gap is not a finding. Report the more completely missing side
         # first: a concept none of these sources describes is outside what this
-        # module covers, while one that is merely unclassified is a drug the
-        # FDA lists and WHO has not filed. `confidence` no longer carries this
+        # module covers, while an FDA record can still lack a usable ATC
+        # mapping in RxNorm. `confidence` no longer carries this
         # distinction -- the grade does, so an aggregate keyed on the letter
         # cannot count "we could not tell" as "confirmed unrelated".
         for side, codes in ((a, atc_a), (b, atc_b)):
             if not codes and not side.ob_rows and not side.pb_rows:
                 return verdict("U2", fmt={"rxcui": side.rxcui}, caveats=why)
-        for side, codes in ((a, atc_a), (b, atc_b)):
-            if not codes:
-                return verdict("U1", fmt={"rxcui": side.rxcui}, caveats=why)
-
-        return verdict(
-            "D1",
-            caveats=why or ["Different ingredients and unrelated ATC classes."])
+        missing = a if not atc_a else b
+        return verdict("U1", fmt={"rxcui": missing.rxcui}, caveats=why)
 
 
 _CACHED: dict[tuple, Adjudicator] = {}
