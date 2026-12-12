@@ -1,300 +1,233 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
+  Alert,
   Box,
-  Typography,
+  Button,
   Card,
+  Chip,
+  IconButton,
   List,
   ListItem,
   ListItemButton,
-  ListItemText,
-  ListItemIcon,
-  Chip,
-  Button,
-  Divider,
-  IconButton,
-  Alert,
+  Stack,
   Tooltip,
-  useTheme,
-  alpha,
+  Typography,
 } from '@mui/material';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/DeleteOutline';
+import CloseIcon from '@mui/icons-material/Close';
 import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
-import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
-import type { RootState } from '../../store/store';
-import { clearHistory } from '../../store/slices/searchSlice';
-import { toggleFavorite, useFavorites } from '../../hooks/useFavorites';
+import { clearHistory, removeSearch, useSearchHistory } from '../../hooks/useSearchHistory';
+import { toggleFavorite, useFavoriteStorage } from '../../hooks/useFavorites';
+import { appliedFilters } from '../../services/search/propertyFilters';
 import { searchParamsFor } from '../../hooks/useSearch';
 import { monoStack } from '../../styles/theme';
+import { HistoryPreference } from './HistoryPreference';
 
-export const History: React.FC = () => {
-  const theme = useTheme();
-  const dispatch = useDispatch();
+const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+export function History() {
   const navigate = useNavigate();
-  const searchHistory = useSelector((state: RootState) => state.search.history);
-  const favorites = useFavorites();
+  const { value: searches, temporary: privateHistory } = useSearchHistory();
+  const { value: favorites, temporary: privateFavorites } = useFavoriteStorage();
   const [copyStatus, setCopyStatus] = useState('');
 
-  const handleClearHistory = () => {
-    dispatch(clearHistory());
-  };
-
-  const handleCopyQuery = async (query: string) => {
+  async function copy(query: string) {
     try {
       await navigator.clipboard.writeText(query);
       setCopyStatus('Query copied.');
     } catch {
       setCopyStatus('Clipboard unavailable. Select the query text to copy it.');
     }
-  };
-
-  const handleHistoryItemClick = (entry: (typeof searchHistory)[0]) => {
-    const params = searchParamsFor(entry.query, entry.type, false, entry.filters);
-    navigate('/results?' + params.toString());
-  };
-
-  const saved = favorites.length > 0 && (
-    <Box component="section" sx={{ mb: 4 }}>
-      <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Favorite compounds</Typography>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-        {favorites.map(id => <Chip key={id} label={id}
-          onClick={() => navigate('/results?' + searchParamsFor(id, 'name', false))}
-          onDelete={() => toggleFavorite(id)} />)}
-      </Box>
-      <Typography variant="caption">Stored on this device. Select an ID to search it again.</Typography>
-    </Box>
-  );
-
-  const formatTimestamp = (timestamp: number) => {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const diffInHours = (now.getTime() - date.getTime()) / (1000 * 60 * 60);
-
-    if (diffInHours < 1) {
-      return 'Just now';
-    } else if (diffInHours < 24) {
-      return `${Math.floor(diffInHours)}h ago`;
-    } else {
-      return date.toLocaleDateString();
-    }
-  };
-
-  const pageHeader = (
-    <Box
-      className="anim-fade-up"
-      sx={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'flex-end',
-        flexWrap: 'wrap',
-        gap: 2,
-        mb: 4,
-      }}
-    >
-      <Box>
-        <Typography
-          variant="overline"
-          sx={{ color: 'primary.main', display: 'block', mb: 0.5 }}
-        >
-          Activity
-        </Typography>
-        <Typography variant="h2" component="h1" sx={{ mb: 1 }}>
-          Search history
-        </Typography>
-        <Typography variant="body1" color="text.secondary">
-          {searchHistory.length === 0
-            ? 'Your recent searches will appear here'
-            : `${searchHistory.length} recent ${searchHistory.length === 1 ? 'search' : 'searches'} — click any entry to rerun it`}
-        </Typography>
-      </Box>
-
-      {searchHistory.length > 0 && (
-        <Button
-          variant="outlined"
-          color="error"
-          startIcon={<ClearIcon />}
-          onClick={handleClearHistory}
-        >
-          Clear history
-        </Button>
-      )}
-    </Box>
-  );
-
-  if (searchHistory.length === 0) {
-    return (
-      <Box sx={{ maxWidth: 880, mx: 'auto' }}>
-        {pageHeader}
-      {saved}
-
-        {copyStatus && <Alert onClose={() => setCopyStatus('')} sx={{ mb: 2 }} severity="info">{copyStatus}</Alert>}
-      <Card elevation={0} className="anim-fade-up anim-delay-1">
-          <Box
-            sx={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              py: 10,
-              px: 3,
-              textAlign: 'center',
-            }}
-          >
-            <Box
-              sx={{
-                width: 72,
-                height: 72,
-                borderRadius: '22px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                mb: 3,
-                backgroundColor: alpha(theme.palette.primary.main, 0.07),
-                color: 'primary.main',
-              }}
-            >
-              <HistoryIcon sx={{ fontSize: 34 }} />
-            </Box>
-            <Typography variant="h5" component="h2" gutterBottom>
-              No searches yet
-            </Typography>
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ maxWidth: 380, mb: 3 }}
-            >
-              Start searching for compounds and your ten most recent queries will
-              be saved here, ready to rerun with a single click.
-            </Typography>
-            <Button
-              variant="contained"
-              startIcon={<SearchIcon />}
-              onClick={() => navigate('/search')}
-            >
-              Start searching
-            </Button>
-          </Box>
-        </Card>
-      </Box>
-    );
   }
 
   return (
     <Box sx={{ maxWidth: 880, mx: 'auto' }}>
-      {pageHeader}
-      {saved}
+      <Box className="anim-fade-up" sx={{ mb: 3 }}>
+        <Typography variant="overline" color="primary.main">
+          Activity
+        </Typography>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          flexWrap="wrap"
+          gap={1}
+          mb={1}
+        >
+          <Typography variant="h2" component="h1">
+            Search history
+          </Typography>
+          {searches.length > 0 && (
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<ClearIcon />}
+              onClick={clearHistory}
+            >
+              Clear history
+            </Button>
+          )}
+        </Stack>
+        <HistoryPreference detail />
+        {(privateHistory || privateFavorites) && (
+          <Alert severity="warning" sx={{ mt: 2 }}>
+            Browser storage is unavailable. Changes may last only in this tab. Older saved items may
+            remain on this device.
+          </Alert>
+        )}
+      </Box>
 
-      {copyStatus && <Alert onClose={() => setCopyStatus('')} sx={{ mb: 2 }} severity="info">{copyStatus}</Alert>}
-      <Card elevation={0} className="anim-fade-up anim-delay-1">
-        <List disablePadding>
-          {searchHistory.map((entry, index) => (
-            <React.Fragment key={entry.id}>
-              <ListItem
-                disablePadding
-                secondaryAction={
-                  <Tooltip title="Copy query">
-                    <IconButton
-                      edge="end"
-                      size="small"
-                      aria-label="Copy query"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopyQuery(entry.query);
-                      }}
-                      sx={{
-                        color: 'text.disabled',
-                        '&:hover': {
-                          color: 'primary.main',
-                          backgroundColor: alpha(theme.palette.primary.main, 0.08),
-                        },
-                      }}
-                    >
-                      <CopyIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                }
+      {favorites.length > 0 && (
+        <Box component="section" sx={{ mb: 3 }}>
+          <Typography variant="h6" component="h2" mb={1}>
+            Favorite compounds
+          </Typography>
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            {favorites.map(id => (
+              <Box
+                key={id}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  border: 1,
+                  borderColor: 'divider',
+                  bgcolor: 'background.paper',
+                  borderRadius: '12px',
+                  maxWidth: '100%',
+                }}
               >
-                <ListItemButton
-                  onClick={() => handleHistoryItemClick(entry)}
-                  sx={{
-                    px: 3,
-                    py: 2,
-                    transition: 'background-color 0.2s ease',
-                    '&:hover': {
-                      backgroundColor: alpha(theme.palette.primary.main, 0.04),
-                    },
+                <Button
+                  onClick={() => navigate('/results?' + searchParamsFor(id, 'name', false))}
+                  onKeyDown={e => {
+                    if (e.key === 'Delete') toggleFavorite(id);
                   }}
+                  sx={{ px: 1.5, overflowWrap: 'anywhere', minHeight: 40 }}
                 >
-                  <ListItemIcon sx={{ minWidth: 44 }}>
-                      <Box
-                        sx={{
-                          width: 34,
-                          height: 34,
-                          borderRadius: '10px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          backgroundColor: alpha(theme.palette.primary.main, 0.08),
-                          color: 'primary.main',
-                        }}
-                      >
-                        <SearchIcon sx={{ fontSize: 18 }} />
-                      </Box>
-                  </ListItemIcon>
+                  {id}
+                </Button>
+                <IconButton
+                  aria-label={'Remove ' + id + ' from favorites'}
+                  onClick={() => toggleFavorite(id)}
+                  sx={{ color: 'text.secondary' }}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Box>
+            ))}
+          </Stack>
+        </Box>
+      )}
 
-                  <ListItemText
-                    primary={
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 1,
-                          mb: 0.25,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            fontFamily: entry.type === 'smiles' ? monoStack : 'inherit',
-                            fontWeight: 600,
-                            wordBreak: 'break-all',
-                          }}
-                        >
-                          {entry.query}
-                        </Typography>
+      {copyStatus && (
+        <Alert onClose={() => setCopyStatus('')} sx={{ mb: 2 }} severity="info">
+          {copyStatus}
+        </Alert>
+      )}
+      {searches.length === 0 ? (
+        <Card className="anim-fade-up" sx={{ px: 2, py: { xs: 3, sm: 6 }, textAlign: 'center' }}>
+          <HistoryIcon sx={{ fontSize: 32, color: 'primary.main', mb: 1 }} />
+          <Typography variant="h5" component="h2" gutterBottom>
+            No searches yet
+          </Typography>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ maxWidth: 400, mx: 'auto', mb: 2 }}
+          >
+            Search by compound name, ChEMBL ID or SMILES to explore structural similarity.
+          </Typography>
+          <Button
+            variant="contained"
+            startIcon={<SearchIcon />}
+            onClick={() => navigate('/search')}
+          >
+            Start searching
+          </Button>
+        </Card>
+      ) : (
+        <>
+          <Typography variant="h6" component="h2" mb={1}>
+            Recent searches ({searches.length})
+          </Typography>
+          <Card className="anim-fade-up">
+            <List disablePadding aria-label="Recent searches">
+              {searches.map((entry, i) => {
+                const id = 'search-query-' + i;
+                return (
+                  <ListItem key={entry.id} disablePadding divider={i < searches.length - 1}>
+                    <ListItemButton
+                      onClick={() =>
+                        navigate(
+                          '/results?' +
+                            searchParamsFor(entry.query, entry.type, false, entry.filters)
+                        )
+                      }
+                      sx={{ display: 'block', minWidth: 0, py: 2, overflowWrap: 'anywhere' }}
+                    >
+                      <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center" mb={0.75}>
                         <Chip
                           label={entry.type === 'smiles' ? 'SMILES' : 'Name'}
                           size="small"
                           variant="outlined"
-                          sx={{ height: 20, fontSize: '0.65rem' }}
                         />
-                      </Box>
-                    }
-                    secondary={
-                      <Typography variant="caption" color="text.secondary">
-                        {formatTimestamp(entry.timestamp)}
+                        <Typography
+                          component="time"
+                          variant="caption"
+                          color="text.secondary"
+                          dateTime={new Date(entry.timestamp).toISOString()}
+                        >
+                          {timeFormat.format(entry.timestamp)}
+                        </Typography>
+                      </Stack>
+                      <Typography
+                        id={id}
+                        variant="body2"
+                        sx={{
+                          fontWeight: 600,
+                          fontFamily: entry.type === 'smiles' ? monoStack : 'inherit',
+                          userSelect: 'text',
+                        }}
+                      >
+                        {entry.query}
                       </Typography>
-                    }
-                  />
-                </ListItemButton>
-              </ListItem>
-              {index < searchHistory.length - 1 && <Divider component="li" />}
-            </React.Fragment>
-          ))}
-        </List>
-      </Card>
-
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ display: 'block', mt: 2.5, textAlign: 'center' }}
-        className="anim-fade-up anim-delay-2"
-      >
-        History is saved locally and limited to your 10 most recent searches.
-      </Typography>
+                      {appliedFilters(entry.filters ?? {}).map(({ label }) => (
+                        <Typography key={label} variant="body2" color="text.secondary">
+                          {label}
+                        </Typography>
+                      ))}
+                    </ListItemButton>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ mr: 1 }}>
+                      <Tooltip title="Copy query">
+                        <IconButton
+                          aria-label={'Copy query ' + (i + 1)}
+                          aria-describedby={id}
+                          onClick={() => void copy(entry.query)}
+                          sx={{ color: 'text.secondary' }}
+                        >
+                          <CopyIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="Remove search">
+                        <IconButton
+                          aria-label={'Remove search ' + (i + 1)}
+                          aria-describedby={id}
+                          onClick={() => removeSearch(entry.id)}
+                          sx={{ color: 'text.secondary' }}
+                        >
+                          <ClearIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </Stack>
+                  </ListItem>
+                );
+              })}
+            </List>
+          </Card>
+        </>
+      )}
     </Box>
   );
-};
+}

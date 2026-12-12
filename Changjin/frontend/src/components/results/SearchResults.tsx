@@ -15,7 +15,8 @@ import {
 import { Link as RouterLink, useLocation, useSearchParams } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import ClearIcon from '@mui/icons-material/Clear';
-import { addToHistory, setFilters, setQuery, setSearchType } from '../../store/slices/searchSlice';
+import { addToHistory } from '../../hooks/useSearchHistory';
+import { setFilters, setQuery, setSearchType } from '../../store/slices/searchSlice';
 import { DescriptorStatus } from '../common/DescriptorStatus';
 import { ResultsList } from './ResultsList';
 import { SimilarityCaveat } from './SimilarityCaveat';
@@ -91,7 +92,6 @@ export const SearchResults: React.FC = () => {
 function ResultViews({ query, searchType, filters }: StructureSearch) {
   const theme = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
-  const dispatch = useDispatch();
   const location = useLocation();
   const recorded = React.useRef<string | null>(null);
   const [selectedCompound, setSelectedCompound] = useState<Compound | null>(null);
@@ -113,9 +113,9 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
   useEffect(() => {
     if (!results || !location.state?.recordSearch || recorded.current === location.key) return;
     recorded.current = location.key;
-    dispatch(addToHistory({ query, type: searchType, filters }));
+    addToHistory({ query, type: searchType, filters });
     setSearchParams(searchParams, { replace: true, state: null, preventScrollReset: true });
-  }, [dispatch, filters, location, query, results, searchParams, searchType, setSearchParams]);
+  }, [filters, location, query, results, searchParams, searchType, setSearchParams]);
 
   const handleSortChange = (newSortBy: string) => {
     setSortBy(newSortBy);

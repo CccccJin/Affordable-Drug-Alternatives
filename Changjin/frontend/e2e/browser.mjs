@@ -1169,3 +1169,154 @@ test('a failed weight sort says which order is shown and retry reorders the data
   assert.deepEqual(weights, [...weights].sort((a, b) => a - b));
   assert.equal(requests, 2);
 });
+
+test('corrupt or obsolete local records do not break history or change a saved query', async () => {
+  const requests = [];
+  page.on('request', r => { if (/\/data\//.test(r.url())) requests.push(r.url()); });
+  await page.setViewportSize({ width: 320, height: 670 });
+  await page.addInitScript(() => {
+    const entry = { id: 'ok', type: 'name', query: 'Aspirin', timestamp: Date.now(), filters: { hbdMin: 0, molWeightMax: 185 } };
+    localStorage.setItem('chemical-search-history', JSON.stringify([
+      null, false, 'old', { ...entry, id: 'invalid', type: 'formula' },
+      { ...entry, id: 'bad', query: { bad: 'string' } },
+      { ...entry, id: 'bad-filter', filters: { molWeightMin: 12, molWeightMax: 10 } },
+      { ...entry, id: 'unknown', filters: { bogus: 'bad' } },
+      { ...entry, id: 'wrong', filters: { logpMin: '-3' } },
+      { ...entry, id: 'missing', timestamp: null }, entry, entry,
+    ]));
+    localStorage.setItem('chemical-search-favorites', JSON.stringify(['CHEMBL25', '', 'bad', 'CHEMBL25', null]));
+  });
+  await go('/history');
+  await page.waitForLoadState('networkidle');
+  assert.match(await body(), /Search history/);
+  const list = page.getByRole('listitem');
+  assert.equal(await list.count(), 1);
+  assert.match(await list.innerText(), /Molecular weight ≤ 185 g\/mol/);
+  assert.match(await list.innerText(), /H-bond donors ≥ 0/);
+  assert.equal(await byRole('button', 'CHEMBL25').count(), 1);
+  assert.deepEqual(requests, []);
+  await noOverflow();
+  await list.getByRole('button', { name: /Aspirin/ }).first().click();
+  await visible('CHEMBL25');
+  const applied = new URLSearchParams(page.url().split('#/results?')[1]);
+  assert.equal(applied.get('molWeightMax'), '185');
+  assert.equal(applied.get('hbdMin'), '0');
+});
+
+test('two tabs reflect new searches and clearing one history cannot resurrect it from another tab', async () => {
+  await go('/history');
+  await visible(/No searches yet/);
+  const popup = page.waitForEvent('popup');
+  await page.evaluate(() => window.open('#/search', '_blank'));
+  const second = await popup;
+  second.setDefaultTimeout(process.env.SITE_URL ? 35000 : 10000);
+  try {
+    const search = async name => {
+      await second.getByRole('textbox', { name: 'Compound name' }).fill(name);
+      await second.getByRole('button', { name: 'Search compounds' }).click();
+      await second.getByRole('button', { name: 'View details' }).first().waitFor();
+    };
+    await search('Aspirin');
+    await page.waitForFunction(() => localStorage.getItem('chemical-search-history')?.includes('Aspirin'));
+    await page.getByRole('listitem').getByText('Aspirin').waitFor();
+    await byRole('button', 'Clear history').click();
+    await visible(/No searches yet/);
+    await second.getByRole('link', { name: /New search/ }).click();
+    await search('Ibuprofen');
+    await page.getByRole('listitem').getByText(/Ibuprofen/).waitFor();
+    assert.doesNotMatch(await body(), /Aspirin/);
+    assert.equal(await page.getByRole('listitem').count(), 1);
+    const ibuprofen = second.locator('.MuiCard-root').filter({ has: second.getByText('CHEMBL521', { exact: true }) });
+    await ibuprofen.getByRole('button', { name: 'Add to favorites' }).click();
+    await byRole('button', 'CHEMBL521').waitFor();
+    await byRole('button', 'CHEMBL521').press('Delete');
+    await second.getByRole('button', { name: 'Remove from favorites' }).waitFor({ state: 'hidden' });
+  } finally {
+    await second.close();
+  }
+});
+
+test('disabled browser storage is disclosed and still lets the visitor search, save and clear in this tab', async () => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true, get() { throw new DOMException('Storage disabled', 'SecurityError'); },
+    });
+  });
+  await go('/search');
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Search compounds').click();
+  await visible('CHEMBL25');
+  await byRole('button', 'Add to favorites').first().click();
+  await byRole('link', 'History').click();
+  await page.getByRole('listitem').getByText('Aspirin').waitFor();
+  assert.match(await body(), /only in this tab/i);
+  assert.doesNotMatch(await body(), /Stored on this device|History is saved locally/i);
+  await byRole('button', 'Clear history').click();
+  await visible(/No searches yet/);
+  await byRole('button', 'CHEMBL25').press('Delete');
+  assert.doesNotMatch(await body(), /CHEMBL25/);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await visible(/No searches yet/);
+  assert.doesNotMatch(await body(), /Aspirin|CHEMBL25/);
+});
+
+test('saving structure searches can be paused before submission and resumed without reviving earlier entries', async () => {
+  await go('/search');
+  const remember = byRole('checkbox', 'Remember structure searches');
+  await byRole('textbox', 'Compound name').waitFor();
+  assert.equal(await remember.count(), 1);
+  assert.ok(await remember.isChecked());
+  await remember.uncheck();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  assert.equal(await remember.isChecked(), false);
+  await byRole('textbox', 'Compound name').fill('Aspirin');
+  await byRole('button', 'Search compounds').click();
+  await visible('CHEMBL25');
+  await byRole('link', 'History').click();
+  await visible(/No searches yet/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('chemical-search-history')), null);
+  assert.doesNotMatch(await body(), /Aspirin/);
+  await remember.check();
+  await byRole('link', 'Structures').click();
+  await byRole('textbox', 'Compound name').fill('Ibuprofen');
+  await byRole('button', 'Search compounds').click();
+  await visible('CHEMBL521');
+  await byRole('link', 'History').click();
+  await page.getByRole('listitem').getByText('Ibuprofen').waitFor();
+  await remember.uncheck();
+  await visible('Ibuprofen');
+  await byRole('button', 'Clear history').click();
+  await visible(/No searches yet/);
+  assert.doesNotMatch(await body(), /Aspirin|Ibuprofen/);
+});
+
+test('a saved search and a favorite can be removed separately without exposing, copying or rerunning another entry', async () => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', 'yes');
+    const rows = Array.from({ length: 11 }, (_, index) => ({
+      id: String(index), query: index === 0 ? 'C'.repeat(135) : 'CHEMBL' + index,
+      type: index ? 'name' : 'smiles', timestamp: Date.now() - index * 60000,
+    }));
+    localStorage.setItem('chemical-search-history', JSON.stringify(rows));
+    localStorage.setItem('chemical-search-favorites', JSON.stringify(['CHEMBL25', 'CHEMBL521']));
+  });
+  await go('/history');
+  await visible('Favorite compounds');
+  const searches = page.getByRole('listitem');
+  assert.equal(await searches.count(), 10);
+  assert.equal(await byRole('button', 'Remove search 1').count(), 1);
+  await noOverflow();
+  assert.deepEqual(await accessibilityIssues(), []);
+  await byRole('button', 'Remove search 1').press('Enter');
+  assert.equal(await searches.count(), 9);
+  await byRole('button', 'Remove CHEMBL25 from favorites').press('Space');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await visible('Favorite compounds');
+  assert.equal(await searches.count(), 9);
+  assert.doesNotMatch(await body(), /C{50}|CHEMBL25|CHEMBL10\b/);
+  await byRole('button', 'CHEMBL521').waitFor();
+  assert.match(page.url(), /#\/history$/);
+  await noOverflow();
+});

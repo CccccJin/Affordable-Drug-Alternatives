@@ -19,6 +19,7 @@ import type { RootState } from '../../store/store';
 import { setQuery, setSearchType, setFilters } from '../../store/slices/searchSlice';
 import { filterProblem } from '../../services/search/propertyFilters';
 import { searchParamsFor } from '../../hooks/useSearch';
+import { HistoryPreference } from '../history/HistoryPreference';
 import { AdvancedPropertyFilters } from '../filters/AdvancedPropertyFilters';
 import { serifStack } from '../../styles/theme';
 import { useCorpusSize } from '../../hooks/useCorpusSize';
@@ -203,13 +204,13 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
               value={query}
               onChange={event => dispatch(setQuery(event.target.value))}
               slotProps={{
-                htmlInput: { spellCheck: false, autoCapitalize: 'none', enterKeyHint: 'search' },
+                htmlInput: { autoComplete: 'off', spellCheck: false, autoCapitalize: 'none', enterKeyHint: 'search' },
               }}
               placeholder={
                 searchType === 'smiles' ? 'e.g. CC(=O)OC1=CC=CC=C1C(=O)O' : 'e.g. Aspirin'
               }
               sx={{
-                mb: 2.5,
+                mb: 0.5,
                 '& .MuiOutlinedInput-input': {
                   fontFamily:
                     searchType === 'smiles'
@@ -221,6 +222,7 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
               }}
             />
 
+            <Box sx={{ mb: 1.25 }}><HistoryPreference /></Box>
             <Button
               variant="contained"
               size="large"
