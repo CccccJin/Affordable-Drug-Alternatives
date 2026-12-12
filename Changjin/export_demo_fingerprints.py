@@ -5,8 +5,8 @@ The deployed site is GitHub Pages, so it has no DuckDB and no Python RDKit --
 but structural similarity does not need either. A fingerprint is a fixed fact
 about a molecule, so the corpus side is precomputed here and the query side is
 computed in the browser by the RDKit WASM module the frontend already ships.
-That leaves the browser doing one fingerprint and 5,000 popcounts, which is
-sub-millisecond work.
+Exact queries reuse the stored fingerprint. Other structures require one
+browser fingerprint before the same scan of the corpus.
 
 Parameters match ``chem.py`` (Morgan, radius 2, 1024 bits) so a score shown by
 the static demo is the same number the FastAPI ``/search`` endpoint would
@@ -27,6 +27,7 @@ asserts it against a stored vector rather than trusting it.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 from pathlib import Path
 
@@ -80,7 +81,8 @@ def build(compounds: list[dict]) -> tuple[bytes, list[str]]:
 def main() -> Path:
     RDLogger.DisableLog("rdApp.*")
 
-    compounds = json.loads(COMPOUNDS.read_text(encoding="utf-8"))
+    raw = COMPOUNDS.read_bytes()
+    compounds = json.loads(raw)
     blob, rejected = build(compounds)
     OUT.write_bytes(blob)
 
@@ -89,6 +91,8 @@ def main() -> Path:
     metadata = json.loads(METADATA.read_text(encoding="utf-8"))
     metadata["fingerprints"] = {
         "file": OUT.name,
+        "compounds_sha256": hashlib.sha256(raw).hexdigest(),
+        "sha256": hashlib.sha256(blob).hexdigest(),
         "algorithm": "Morgan",
         "radius": RADIUS,
         "n_bits": N_BITS,

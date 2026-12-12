@@ -124,3 +124,50 @@ def test_parameters_match_the_backend_search_endpoint():
 
     smiles = "COc1cc2nc(N3CCN(C(=O)c4ccco4)CC3)nc(N)c2cc1OC"
     assert BitVectToBinaryText(smiles_to_fingerprint(smiles)) == fingerprint(smiles)
+
+def test_each_row_aligned_export_records_the_exact_input_order_and_output_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import export_demo_fingerprints as fingerprints
+    import select_demo_compounds as selection
+
+    metadata = tmp_path / "metadata.json"
+    compounds = tmp_path / "compounds.json"
+    output = tmp_path / "fingerprints.bin"
+    monkeypatch.setattr(selection, "DATA", tmp_path)
+    monkeypatch.setattr(fingerprints, "METADATA", metadata)
+    monkeypatch.setattr(fingerprints, "COMPOUNDS", compounds)
+    monkeypatch.setattr(fingerprints, "OUT", output)
+    metadata.write_text("{}")
+    rows = [{"chembl_id": "CHEMBL1", "pref_name": "A", "smiles": "CCO", "heavy_atoms": 3},
+            {"chembl_id": "CHEMBL2", "pref_name": "B", "smiles": "CC", "heavy_atoms": 2}]
+    selection.write(rows)
+    fingerprints.main()
+    before = json.loads(metadata.read_text())
+    digest = hashlib.sha256(compounds.read_bytes()).hexdigest()
+    for name in ("descriptors", "fingerprints"):
+        member = before[name]
+        assert member["compounds_sha256"] == digest
+        assert member["sha256"] == hashlib.sha256((tmp_path / member["file"]).read_bytes()).hexdigest()
+    selection.write(list(reversed(rows)))
+    mixed = json.loads(metadata.read_text())
+    assert mixed["descriptors"]["compounds_sha256"] != digest
+    assert mixed.get("fingerprints", {}).get("compounds_sha256") != mixed["descriptors"]["compounds_sha256"]
+    fingerprints.main()
+    rebuilt = json.loads(metadata.read_text())
+    assert rebuilt["fingerprints"]["compounds_sha256"] == rebuilt["descriptors"]["compounds_sha256"]
+    assert rebuilt["fingerprints"]["sha256"] != before["fingerprints"]["sha256"]
+
+@needs_export
+def test_public_descriptors_fingerprints_and_aliases_match_the_same_ordered_file():
+    import hashlib
+
+    root = COMPOUNDS.parent
+    digest = hashlib.sha256(COMPOUNDS.read_bytes()).hexdigest()
+    release = json.loads(METADATA.read_text())
+    assert json.loads((root / "synonyms.json").read_text())["compounds_sha256"] == digest
+    for name, filename in [("descriptors", "descriptors.json"), ("fingerprints", "fingerprints.bin")]:
+        member = release[name]
+        assert member["file"] == filename
+        assert member["records"] == release["records"]
+        assert member["compounds_sha256"] == digest, f"Regenerate {filename} for this compound order"
+        assert member["sha256"] == hashlib.sha256((root / filename).read_bytes()).hexdigest()

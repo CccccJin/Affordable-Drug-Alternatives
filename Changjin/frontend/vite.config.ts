@@ -10,9 +10,21 @@ const dataBytes = (file: string) => {
   return bytes
 }
 const digest = createHash('sha256')
-for (const file of ['compounds.json', 'fingerprints.bin', 'metadata.json', 'descriptors.json', 'synonyms.json']) {
+for (const file of ['compounds.json', 'fingerprints.bin', 'descriptors.json', 'metadata.json', 'synonyms.json']) {
   const bytes = dataBytes(file)
   digest.update(bytes)
+  // Release metadata binds each row-aligned file to the exact ordered input.
+  // Checking lengths alone would miss two swapped rows in a partial rebuild.
+  if (file === 'metadata.json') {
+    const info = JSON.parse(bytes.toString('utf8'))
+    for (const [field, target] of [['descriptors', 'descriptors.json'], ['fingerprints', 'fingerprints.bin']]) {
+      const member = info[field]
+      if (!info.records || member?.records !== info.records || member.file !== target ||
+          member.compounds_sha256 !== fileHashes['compounds.json'] || member.sha256 !== fileHashes[target]) {
+        throw new Error('Regenerate ' + target + ' using the current ordered compounds.json before building.')
+      }
+    }
+  }
   if (file === 'synonyms.json' && JSON.parse(bytes.toString('utf8')).compounds_sha256 !== fileHashes['compounds.json']) {
     throw new Error('Run python select_demo_compounds.py --synonyms-only after changing the compound corpus.')
   }

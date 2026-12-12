@@ -13,6 +13,8 @@
   ],
   "fingerprints": {
     "file": "fingerprints.bin",
+    "compounds_sha256": "b3cf6c34314f26b87a1bc4d07cc082f206ebd7c17c1b31a2e8e98bb23fabb4b4",
+    "sha256": "14203052b5f86f9c56b19af27f2c50ab93b024b1ca2a65bf654596262d4f9d46",
     "algorithm": "Morgan",
     "radius": 2,
     "n_bits": 1024,
@@ -39,6 +41,8 @@
   "generated": "2026-09-01",
   "descriptors": {
     "file": "descriptors.json",
+    "compounds_sha256": "b3cf6c34314f26b87a1bc4d07cc082f206ebd7c17c1b31a2e8e98bb23fabb4b4",
+    "sha256": "a3caa683d44c6fb1b44bcfe3ea233df794a89109b5179e82b245d0ddb1106452",
     "fields": [
       "mw",
       "lp",

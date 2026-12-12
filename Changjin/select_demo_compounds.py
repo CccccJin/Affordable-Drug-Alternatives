@@ -154,14 +154,16 @@ DESCRIPTOR_KEYS = ("molecular_weight", "logp", "polar_surface_area",
 def write(compounds: list[dict]) -> None:
     core = [{WIRE[k]: c.get(k) for k in CORE_KEYS} for c in compounds]
     out = DATA / "compounds.json"
-    out.write_text(json.dumps(core, separators=(",", ":")), encoding="utf-8")
+    corpus = json.dumps(core, separators=(",", ":")).encode("utf-8")
+    out.write_bytes(corpus)
 
     rows = [[c.get(k) for k in DESCRIPTOR_KEYS] for c in compounds]
     desc_out = DATA / "descriptors.json"
-    desc_out.write_text(
-        json.dumps({"fields": [WIRE[k] for k in DESCRIPTOR_KEYS], "rows": rows},
-                   separators=(",", ":")),
-        encoding="utf-8")
+    property_bytes = json.dumps(
+        {"fields": [WIRE[k] for k in DESCRIPTOR_KEYS], "rows": rows},
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    desc_out.write_bytes(property_bytes)
 
     metadata = json.loads((DATA / "metadata.json").read_text(encoding="utf-8"))
     metadata["source"] = "ChEMBL 35 export (chembl_export.csv)"
@@ -172,6 +174,8 @@ def write(compounds: list[dict]) -> None:
     metadata["field_names"] = WIRE
     metadata["descriptors"] = {
         "file": "descriptors.json",
+        "compounds_sha256": hashlib.sha256(corpus).hexdigest(),
+        "sha256": hashlib.sha256(property_bytes).hexdigest(),
         "fields": [WIRE[k] for k in DESCRIPTOR_KEYS],
         "records": len(compounds),
         "note": ("Row-aligned with compounds.json: rows[i] describes "
