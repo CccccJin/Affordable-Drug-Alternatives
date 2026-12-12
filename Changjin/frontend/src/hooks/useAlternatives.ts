@@ -23,8 +23,9 @@ export const useAlternatives = (query: string, enabled = true) => {
   const found = groups.length > 0 || biologics.length > 0;
   const loading = orange.isLoading || purple.isLoading;
   const status = found ? 'found'
-    : !orange.data && !purple.data ? (loading ? 'loading' : 'unavailable')
-    : !text ? 'idle' : loading ? 'loading' : 'no-match';
+    : loading ? 'loading'
+    : !orange.data && !purple.data ? 'unavailable'
+    : !text ? 'idle' : 'no-match';
   return {
     status, query: text, groups, biologics, orange, purple,
     highlights: orange.data && !text ? topSavings(orange.data) : [],

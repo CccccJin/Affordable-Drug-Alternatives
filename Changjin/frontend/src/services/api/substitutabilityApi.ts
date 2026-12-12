@@ -131,12 +131,19 @@ export const __resetSubstitutabilityCache = (): void => {
   inFlight = null;
 };
 
-const milligrams = (mass: string) => {
+// Keep all significant decimal digits. Rounding a user's mass to a nearby
+// labeled strength would present an unrequested product as an exact match.
+const massKey = (mass: string) => {
   const match = /^(\d+(?:\.\d+)?|\.\d+)\s*(MCG|UG|\u039CG|MG|GM|G)$/.exec(mass);
   if (!match) return null;
   // Both micro signs (µ, μ) uppercase to Greek capital mu. FDA also writes GM for gram.
-  const factor = ['G', 'GM'].includes(match[2]) ? 1000 : match[2] === 'MG' ? 1 : 0.001;
-  return Number((Number(match[1]) * factor).toPrecision(12));
+  const shift = ['G', 'GM'].includes(match[2]) ? 3 : match[2] === 'MG' ? 0 : -3;
+  const [whole, fraction = ''] = match[1].split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return null;
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  return digits.slice(0, end) + 'e' + (shift - fraction.length + digits.length - end);
 };
 
 /** Match whole names first, then an explicit single mass. Never drop an unknown suffix. */
@@ -146,18 +153,18 @@ export const lookupGroups = (
 ): EquivalenceGroup[] => {
   if (!prefName) return [];
   let name = indexKey(prefName);
-  let amount: number | null = null;
+  let amount: string | null = null;
   if (!Array.isArray(data.nameIndex[name])) {
     const parts = /^(.+?)\s+([\d.]+\s*[A-Z\u039C]+)$/.exec(name);
     if (!parts) return [];
     name = parts[1];
-    amount = milligrams(parts[2]);
-    if (!amount || !Number.isFinite(amount)) return [];
+    amount = massKey(parts[2]);
+    if (!amount) return [];
   }
   const indices = data.nameIndex[name];
   if (!Array.isArray(indices)) return [];
   return indices.map(i => data.groups[i]).filter(Boolean)
-    .filter(group => amount === null || amount === milligrams(
+    .filter(group => amount === null || amount === massKey(
       group.strength.split('**')[0].trim().replace(/^EQ\s+/, '').replace(/\s+BASE$/, ''),
     ))
     .map(group => {

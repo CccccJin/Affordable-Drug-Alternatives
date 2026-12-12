@@ -251,6 +251,10 @@ describe('specific product lookup', () => {
     expect(lookupGroups(data, ' Lipitor  40 mg ').map(g => g.strength)).toEqual(['EQ 40MG BASE']);
     expect(lookupGroups(data, 'Lipitor 10mg')).toHaveLength(1);
     expect(lookupGroups(data, 'Lipitor 0.01 g')).toHaveLength(1);
+    expect(lookupGroups(data, 'Lipitor 040.0000000000000 mg')).toHaveLength(1);
+    expect(lookupGroups(data, 'Lipitor 40000.000 μg')).toHaveLength(1);
+    expect(lookupGroups(data, 'Lipitor 40.0000000000001 mg')).toHaveLength(0);
+    expect(lookupGroups(data, 'Lipitor .039999999999999999999 g')).toHaveLength(0);
     expect(lookupGroups(data, 'Lipitor 40 mcg')).toHaveLength(0);
     expect(lookupGroups(data, 'Lipitor 40 mg/ml')).toHaveLength(0);
     expect(lookupGroups(data, 'Lipitor 40 mg XR')).toHaveLength(0);

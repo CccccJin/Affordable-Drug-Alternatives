@@ -4,7 +4,7 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
+  Skeleton,
   Stack,
   Tab,
   Tabs,
@@ -30,10 +30,62 @@ import { ProductComparison } from './ProductComparison';
 import { SwitchSummary } from './SwitchSummary';
 import { serifStack } from '../../styles/theme';
 
-/** Brands with a large, verifiable saving — a starting point that is not empty. */
+/** Examples cover a strength-specific lookup and biologic product families. */
 const EXAMPLES = ['Lipitor 20 mg', 'Semglee', 'Cialis 20 mg', 'Humira'];
 
-export const CheaperAlternatives: React.FC = () => {
+function LoadingRecords() {
+  return (
+    <Box role="status" sx={{ minHeight: '80svh', pt: 1 }}>
+      <Typography variant="body2" color="text.secondary">Loading records…</Typography>
+      <Stack aria-hidden="true" spacing={1.5} sx={{ mt: 2 }}>
+        <Skeleton animation={false} variant="rounded" height={22} width="50%" />
+        <Skeleton animation={false} variant="rounded" height={88} />
+        <Skeleton animation={false} variant="rounded" height={164} />
+      </Stack>
+    </Box>
+  );
+}
+
+const lookupFields = new Set(['view', 'drug', 'first', 'second', 'firstNdc', 'secondNdc', 'snapshot']);
+
+function validLookupLink(params: URLSearchParams) {
+  const view = params.get('view') ?? 'fda';
+  for (const key of params.keys()) {
+    if (!lookupFields.has(key) || params.getAll(key).length !== 1) return false;
+    if (view === 'review' && key !== 'view') return false;
+    if (view === 'atc' && key !== 'view' && key !== 'drug') return false;
+  }
+  if (view !== 'fda') return view === 'atc' || view === 'review';
+  const drug = params.get('drug')?.trim() ?? '';
+  if (params.has('snapshot') && !params.has('first') &&
+      !isProductId(drug.toUpperCase()) && !/^\d{11}$/.test(drug)) return false;
+  if (params.has('second') && !params.has('first')) return false;
+  for (const side of ['first', 'second']) {
+    if (params.has(side) && (!drug || !isProductId(params.get(side) ?? ''))) return false;
+    const ndc = params.get(side + 'Ndc');
+    if (ndc !== null && (!params.has(side) || !/^\d{11}$/.test(ndc))) return false;
+  }
+  return true;
+}
+
+export function CheaperAlternatives() {
+  const [params, setParams] = useSearchParams();
+  if (validLookupLink(params)) return <Lookup />;
+  return (
+    <Box>
+      <Typography variant="h2" component="h1" gutterBottom>Check the lookup link</Typography>
+      <Alert severity="warning">
+        The link contains a missing, repeated or unsupported lookup setting.
+        Search again to select the products and packages from the current records.
+      </Alert>
+      <Button variant="contained" sx={{ mt: 2 }} onClick={() => setParams({}, { replace: true })}>
+        Start a new FDA lookup
+      </Button>
+    </Box>
+  );
+}
+
+const Lookup: React.FC = () => {
   // The query lives in the URL so a result is a link someone can send.
   const [searchParams, setSearchParams] = useSearchParams();
   const batch = searchParams.get('view') === 'review';
@@ -54,6 +106,7 @@ export const CheaperAlternatives: React.FC = () => {
   const ob = !direct ? orange.data?.meta : undefined;
   const pb = !direct ? purple.data?.meta : undefined;
   const metadata = [ob, pb, ...(direct || ingredients.length ? [atc.meta] : [])];
+  const pending = direct ? atc.loading : result.status === 'loading';
   const relevant =
     !direct && result.status === 'found'
       ? [
@@ -288,7 +341,7 @@ export const CheaperAlternatives: React.FC = () => {
           )}
         </>
       )}
-      <ClinicalDisclaimer records={relevant} />
+      <ClinicalDisclaimer records={pending ? [] : relevant} />
       {issues.map(source => (
         <Alert
           key={source.name}
@@ -306,8 +359,8 @@ export const CheaperAlternatives: React.FC = () => {
             : 'Results may be incomplete.'}
         </Alert>
       ))}
-      {!query && coverage}
-      {batch &&
+      {!pending && !query && coverage}
+      {batch && !pending &&
         (orange.data && purple.data ? (
           <BatchReview orange={orange.data} purple={purple.data} />
         ) : (
@@ -315,11 +368,7 @@ export const CheaperAlternatives: React.FC = () => {
             Batch review requires both FDA indexes to check for missing products.
           </Alert>
         ))}
-      {((!direct && result.status === 'loading') || (direct && atc.loading)) && (
-        <Stack role="status" direction="row" spacing={1} alignItems="center">
-          <CircularProgress size={18} /> <Typography>Loading records…</Typography>
-        </Stack>
-      )}
+      {pending && <LoadingRecords />}
       {direct && atc.meta && (
         <>
           {query && !atc.classes.length && (
@@ -419,7 +468,7 @@ export const CheaperAlternatives: React.FC = () => {
           <NadacDisclaimer />
         </>
       )}
-      {query && coverage}
+      {query && !pending && coverage}
     </Box>
   );
 };
