@@ -1758,3 +1758,52 @@ test('a long unrecognized link wraps on a narrow phone without hiding the recove
   await byRole('link', 'Therapeutic equivalence').click();
   await byRole('tab', 'FDA products').waitFor();
 });
+
+test('a many-strength FDA lookup can narrow complete groups without mixing TE codes or product choices', async () => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await go('/alternatives?drug=Levothyroxine');
+  await visible(/48 equivalence groups for Levothyroxine/);
+  const headers = byRole('heading', 'LEVOTHYROXINE SODIUM');
+  assert.equal(await headers.count(), 4);
+  await visible(/Showing 4 of 48/);
+  const narrow = byRole('combobox', 'Strength, form and route');
+  assert.equal(await narrow.locator('option').count(), 13);
+  await narrow.selectOption({ label: '0.1MG · TABLET · ORAL' });
+  const list = await body();
+  // A native select's innerText includes every option, even unselected ones.
+  // Check the actual group labels, in which the form comes before the strength.
+  assert.doesNotMatch(list, /TABLET · ORAL · 0\.025MG/);
+  assert.equal(list.match(/TABLET · ORAL · 0\.1MG/g)?.length, 4);
+  for (const code of ['AB1', 'AB2', 'AB3', 'AB4']) assert.ok(list.includes('A1 · ' + code));
+  const selected = groups.filter(g => g.i === 'LEVOTHYROXINE SODIUM' && /^0\.1MG /.test(g.s));
+  const expected = new Set(selected.flatMap(g => g.mem.map(m => m.a + '/' + m.no)));
+  await page.getByText('Compare two products', { exact: true }).click();
+  const choices = page.getByLabel('First product').locator('option');
+  assert.deepEqual(new Set(await choices.evaluateAll(opts => opts.map(o => o.value).filter(Boolean))), expected);
+  await narrow.selectOption('');
+  await byRole('button', 'Show all 48 groups').click();
+  assert.equal(await headers.count(), 48);
+  await noOverflow();
+  const field = byRole('combobox', /Brand or generic/);
+  await field.fill('Lipitor 20 mg');
+  await field.press('Enter');
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+  assert.equal(await narrow.count(), 0);
+});
+
+test('an unfinished edit keeps the earlier FDA or ATC query explicit and can be restored without navigating', async () => {
+  for (const [path, current, label, next] of [
+    ['/alternatives?drug=Lipitor%2020%20mg', 'Lipitor 20 mg', /Brand or generic/, 'Humira'],
+    ['/alternatives?view=atc&drug=C10AA', 'C10AA', /Ingredient or ATC/, 'N06AB'],
+  ]) {
+    await go(path);
+    const field = page.getByLabel(label).first();
+    await field.fill(next);
+    await field.press('Escape');
+    await visible('Results still show ' + current + '.');
+    await byRole('button', 'Restore search').click();
+    assert.equal(await field.inputValue(), current);
+    assert.equal(new URL(page.url()).hash, '#' + path);
+    assert.equal(await byRole('button', 'Restore search').count(), 0);
+  }
+});

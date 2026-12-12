@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Alert,
   Box,
@@ -8,17 +8,14 @@ import {
   Stack,
   Tab,
   Tabs,
-  TextField,
   Typography,
 } from '@mui/material';
-import SearchIcon from '@mui/icons-material/Search';
 import { Navigate, useSearchParams } from 'react-router-dom';
-import { DrugNameInput } from './DrugNameInput';
+import { LookupForm } from './LookupForm';
 import { ComparisonExamples } from './ComparisonExamples';
 import { SnapshotMismatch } from '../../services/api/release';
 import { useAlternatives } from '../../hooks/useAlternatives';
-import { EquivalenceGroupCard } from '../substitutability/EquivalenceGroupCard';
-import { groupKey, isProductId } from '../substitutability/groups';
+import { isProductId } from '../substitutability/groups';
 import { products } from './compareProducts';
 import { ClinicalDisclaimer } from '../substitutability/ClinicalDisclaimer';
 import { NadacDisclaimer } from '../substitutability/NadacDisclaimer';
@@ -27,7 +24,7 @@ import { AtcClassPanel } from '../substitutability/AtcClassPanel';
 import { useAtcClasses } from '../../hooks/useAtcClasses';
 import { BatchReview } from './BatchReview';
 import { ProductComparison } from './ProductComparison';
-import { SwitchSummary } from './SwitchSummary';
+import { ProductMatches } from './ProductMatches';
 import { serifStack } from '../../styles/theme';
 
 /** Examples cover a strength-specific lookup and biologic product families. */
@@ -90,10 +87,8 @@ const Lookup: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const batch = searchParams.get('view') === 'review';
   const query = batch ? '' : (searchParams.get('drug') ?? '');
-  const [draft, setDraft] = useState(query);
 
   const direct = searchParams.get('view') === 'atc';
-  React.useEffect(() => setDraft(query), [query]);
   const result = useAlternatives(query, !direct);
   const { orange, purple } = result;
   const selecting = !direct && !batch && (searchParams.has('first') || searchParams.has('second'));
@@ -140,7 +135,6 @@ const Lookup: React.FC = () => {
   );
 
   const submit = (value: string) => {
-    setDraft(value);
     const next = new URLSearchParams(direct ? { view: 'atc' } : {});
     if (value.trim()) next.set('drug', value.trim());
     else next.delete('drug');
@@ -278,7 +272,6 @@ const Lookup: React.FC = () => {
               },
             }}
             onChange={(_, value) => {
-              setDraft('');
               setSearchParams(value === 'fda' ? {} : { view: value });
             }}
           >
@@ -289,44 +282,7 @@ const Lookup: React.FC = () => {
 
           {!batch && (
             <Box sx={{ mb: 2 }}>
-              <Box
-                component="form"
-                onSubmit={(event: React.FormEvent) => {
-                  event.preventDefault();
-                  submit(draft);
-                }}
-              >
-                <Stack direction="row" spacing={1}>
-                  {direct ? (
-                    <TextField
-                      fullWidth
-                      size="small"
-                      sx={{ minWidth: 0, bgcolor: 'background.paper', borderRadius: 1 }}
-                      label="Ingredient or ATC class code"
-                      placeholder="C10AA or atorvastatin"
-                      value={draft}
-                      onChange={event => setDraft(event.target.value)}
-                    />
-                  ) : (
-                    <DrugNameInput value={draft} onEdit={setDraft} onChoose={submit} />
-                  )}
-                  <Button
-                    type="submit"
-                    variant="contained"
-                    sx={{
-                      px: 2,
-                      '& .MuiButton-startIcon': { display: { xs: 'none', sm: 'flex' } },
-                    }}
-                    startIcon={<SearchIcon />}
-                  >
-                    Find
-                  </Button>
-                </Stack>
-              </Box>
-
-              {/* Outside the form on purpose: a clickable MUI Chip renders a <button>,
-            which inside a form defaults to type="submit" and would re-submit the
-            stale draft, undoing the value the chip just set. */}
+              <LookupForm key={(direct ? 'atc:' : 'fda:') + query} query={query} atc={direct} onSearch={submit} />
               {!query && (
                 <Stack direction="row" sx={{ mt: 1.25, flexWrap: 'wrap', gap: 1 }}>
                   <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
@@ -436,23 +392,24 @@ const Lookup: React.FC = () => {
               for {result.query}
             </Typography>
           )}
-          <ProductComparison
-            key={query + (selecting ? '/pair' : '/all')}
-            groups={result.groups}
-            families={result.biologics}
-            orange={orange.data}
-            purple={purple.data}
-          />
-          {!selecting &&
-            result.groups.map(group => (
-              <Box key={groupKey(group)} sx={{ mb: 4 }}>
-                <SwitchSummary group={group} onReview={ob?.snapshot ? reviewPair : undefined} />
-                <EquivalenceGroupCard
-                  group={group}
-                  lookup={{ drug: query, snapshot: ob?.snapshot }}
-                />
-              </Box>
-            ))}
+          {selecting ? (
+            <ProductComparison
+              groups={result.groups}
+              families={result.biologics}
+              orange={orange.data}
+              purple={purple.data}
+            />
+          ) : (
+            <ProductMatches
+              key={query}
+              query={query}
+              onReview={reviewPair}
+              groups={result.groups}
+              families={result.biologics}
+              orange={orange.data}
+              purple={purple.data}
+            />
+          )}
 
           {!selecting &&
             result.biologics.map(family => (
