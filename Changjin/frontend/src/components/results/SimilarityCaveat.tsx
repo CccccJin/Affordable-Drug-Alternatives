@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Link, Typography, Box } from '@mui/material';
+import { Link, Typography, Box } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 
 /**
@@ -22,18 +22,19 @@ import { Link as RouterLink } from 'react-router-dom';
  * which is the default landing page for every search.
  */
 export const SimilarityCaveat: React.FC = () => (
-  <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
+  <Box role="note" sx={{ borderLeft: 3, borderColor: 'primary.main', pl: 1.5, mb: { xs: 1, sm: 2 } }}>
     <Typography variant="body2"><strong>Structural similarity does not establish substitutability.</strong></Typography>
-    <Box component="details" sx={{ mt: 0.5 }}>
-      <Box component="summary" sx={{ cursor: 'pointer', fontSize: '0.8rem' }}>Why this matters</Box>
-      <Typography variant="body2">These scores say nothing about whether one drug can be used in place of another. For example, the same active ingredient can be sold in both immediate-release and delayed-release tablets.</Typography>
-    </Box>
-    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-      For FDA product records, see{' '}
-      <Link component={RouterLink} to="/alternatives">
+    <Typography variant="caption" color="text.secondary" display="block">
+      Nothing on this page is medical advice.
+    </Typography>
+    <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5 }}>
+      <Box component="details">
+        <Box component="summary" sx={{ cursor: 'pointer', fontSize: '0.8rem', lineHeight: '26px' }}>Why?</Box>
+        <Typography variant="body2">These scores say nothing about whether one drug can be used in place of another. For example, the same active ingredient can be sold in both immediate-release and delayed-release tablets.</Typography>
+      </Box>
+      <Link component={RouterLink} to="/alternatives" variant="caption" sx={{ lineHeight: '26px' }}>
         Therapeutic equivalence lookup
       </Link>
-      . Nothing on this page is medical advice.
-    </Typography>
-  </Alert>
+    </Box>
+  </Box>
 );

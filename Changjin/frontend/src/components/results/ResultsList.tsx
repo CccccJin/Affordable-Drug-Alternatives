@@ -41,6 +41,7 @@ interface ResultsListProps {
   onSearchQueryChange?: (query: string) => void;
 }
 
+const PAGE_SIZE = 20;
 const RESULTS_GRID_SX = {
   display: 'grid',
   gridTemplateColumns: {
@@ -87,9 +88,20 @@ export const ResultsList: React.FC<ResultsListProps> = ({
   const visible = results?.results ?? [];
   const corpusProgress = useCorpusProgress();
 
-  const pageCount = Math.ceil(visible.length / 20);
+  const pageCount = Math.ceil(visible.length / PAGE_SIZE);
   const page = Math.min(currentPage, Math.max(1, pageCount));
-  const pageResults = visible.slice((page - 1) * 20, page * 20);
+  const start = (page - 1) * PAGE_SIZE;
+  const pageResults = visible.slice(start, start + PAGE_SIZE);
+  const grid = React.useRef<HTMLDivElement>(null);
+  const paging = React.useRef(false);
+
+  React.useLayoutEffect(() => {
+    // Only explicit paging moves the reader. Filtering must keep input focus.
+    if (!paging.current) return;
+    paging.current = false;
+    grid.current?.focus({ preventScroll: true });
+    grid.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, [page]);
 
   const handleSearchQueryChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     onSearchQueryChange?.(event.target.value);
@@ -186,19 +198,22 @@ export const ResultsList: React.FC<ResultsListProps> = ({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          mb: 3,
+          mb: { xs: 1.5, sm: 3 },
           flexWrap: 'wrap',
-          gap: 2,
+          gap: { xs: 1, sm: 2 },
         }}
       >
-        <Typography variant="body2" color="text.secondary">
+        <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
           <Box component="strong" sx={{ color: 'text.primary', fontWeight: 700 }}>
             {visible.length}
           </Box>{' '}
           {visible.length === 1 ? 'compound' : 'compounds'} {onlyIndexed ? 'shown' : 'found'}
         </Typography>
 
-        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Box sx={{
+          display: { xs: 'grid', sm: 'flex' }, gridTemplateColumns: 'minmax(0, 1fr) auto',
+          width: { xs: '100%', sm: 'auto' }, gap: { xs: 1, sm: 1.5 }, alignItems: 'center', flexWrap: 'wrap',
+        }}>
           <TextField
             size="small"
             placeholder="Name, ID or SMILES"
@@ -220,15 +235,16 @@ export const ResultsList: React.FC<ResultsListProps> = ({
                 </InputAdornment>
               ),
             }}
-            sx={{ minWidth: 200 }}
+            sx={{ minWidth: { xs: 0, sm: 200 }, gridColumn: '1 / -1' }}
           />
 
-          <FormControl size="small" sx={{ minWidth: 170 }}>
+          <FormControl size="small" sx={{ minWidth: { xs: 0, sm: 170 } }}>
             <InputLabel id="sort-results">Sort by</InputLabel>
             <Select
               value={sortBy}
               labelId="sort-results"
               label="Sort by"
+              sx={{ fontSize: { xs: '0.875rem', sm: '1rem' } }}
               onChange={event => onSortChange?.(event.target.value)}
             >
               <MenuItem value="similarity">Similarity (high to low)</MenuItem>
@@ -241,6 +257,7 @@ export const ResultsList: React.FC<ResultsListProps> = ({
             variant="outlined"
             disabled={visible.length === 0}
             startIcon={<DownloadIcon />}
+            sx={{ minHeight: 40, '& .MuiButton-startIcon': { display: { xs: 'none', sm: 'inherit' } } }}
             onClick={() => {
               setExportSubject(null);
               setExportDialogOpen(true);
@@ -268,7 +285,15 @@ export const ResultsList: React.FC<ResultsListProps> = ({
       )}
 
       {/* Results Grid */}
-      <Box sx={RESULTS_GRID_SX}>
+      <Box
+        ref={grid}
+        role="region"
+        aria-label={pageResults.length
+          ? 'Compounds ' + (start + 1) + ' to ' + (start + pageResults.length) + ' of ' + visible.length
+          : 'Compounds'}
+        tabIndex={-1}
+        sx={{ ...RESULTS_GRID_SX, scrollMarginTop: '84px' }}
+      >
         {pageResults.map((compound, index) => (
           <Box
             key={compound.chembl_id}
@@ -295,7 +320,11 @@ export const ResultsList: React.FC<ResultsListProps> = ({
           <Pagination
             count={pageCount}
             page={page}
-            onChange={(_, page) => onPageChange?.(page)}
+            onChange={(_, next) => {
+              if (next === page || !onPageChange) return;
+              paging.current = true;
+              onPageChange(next);
+            }}
             color="primary"
             size="large"
           />

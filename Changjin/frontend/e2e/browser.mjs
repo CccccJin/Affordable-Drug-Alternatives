@@ -1681,3 +1681,48 @@ test('if the entry script fails the static document provides a way to reload the
   assert.equal(new URL(page.url()).hash, '#' + route);
   assert.equal(await byRole('button', 'Reload page').count(), 0);
 });
+
+test('paging through compounds moves focus to the first new results above the fold on a phone', async () => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await go('/results?query=Aspirin&type=name');
+  await visible('CHEMBL25');
+  const next = byRole('button', /Go to next page/i);
+  await next.scrollIntoViewIfNeeded();
+  await next.focus();
+  await page.keyboard.press('Enter');
+  const heading = page.getByRole('main').getByRole('heading', { level: 2 }).first();
+  await page.getByText('CHEMBL25', { exact: true }).waitFor({ state: 'detached' });
+  const position = await heading.boundingBox();
+  assert.ok(position.y >= 50 && position.y < 300, 'page 2 should start below the sticky header');
+  const region = byRole('region', 'Compounds 21 to 40 of 50');
+  assert.ok(await region.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Tab');
+  assert.ok(await region.evaluate(node => node.contains(document.activeElement)));
+  await byRole('button', /Go to next page/i).click();
+  await byRole('region', 'Compounds 41 to 50 of 50').waitFor();
+  assert.ok((await heading.boundingBox()).y < 300);
+  await noOverflow();
+});
+
+test('the first compound and the structural similarity warning both fit on a small phone', async () => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await go('/results?query=Aspirin&type=name');
+  await visible('CHEMBL25');
+  for (const item of [
+    page.getByText(/Structural similarity does not establish/i).first(),
+    page.getByText(/Nothing on this page is medical advice/i).first(),
+    byRole('button', 'Export').first(),
+    page.getByText('CHEMBL25', { exact: true }).first(),
+  ]) {
+    const bounds = await item.boundingBox();
+    assert.ok(bounds && bounds.y >= 50 && bounds.y + bounds.height <= 600,
+      'expected ' + await item.innerText() + ' on screen, got ' + JSON.stringify(bounds));
+  }
+  await noOverflow();
+  const sort = byRole('combobox', /Sort by/);
+  await sort.click();
+  await byRole('option', 'Compound name').click();
+  await byRole('textbox', /Filter these results/).fill('CHEMBL25');
+  await byRole('tab', 'Compounds (1)').waitFor();
+  await noOverflow();
+});

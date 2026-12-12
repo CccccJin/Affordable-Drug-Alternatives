@@ -51,7 +51,7 @@ export const SearchResults: React.FC = () => {
       <Button
         component={RouterLink}
         to="/search"
-        sx={{ mb: 2 }}
+        sx={{ mb: { xs: 0.25, sm: 2 } }}
         onClick={() => {
           const draft = 'error' in link ? link.draft : link;
           if (!draft) return;
@@ -62,10 +62,7 @@ export const SearchResults: React.FC = () => {
       >
         ← New search
       </Button>
-      <Typography variant="overline" sx={{ color: 'primary.main', display: 'block', mb: 0.5 }}>
-        Results
-      </Typography>
-      <Typography variant="h2" component="h1" sx={{ mb: 2 }}>
+      <Typography variant="h2" component="h1" sx={{ mb: { xs: 1, sm: 2 } }}>
         Similar compounds
       </Typography>
       {'error' in link ? (
@@ -170,7 +167,7 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
 
   return (
     <Box>
-      <Box className="anim-fade-up" sx={{ mb: 4 }}>
+      <Box className="anim-fade-up" sx={{ mb: { xs: 1.5, sm: 3 } }}>
         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
           <Chip
             label={query}
@@ -267,7 +264,7 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
       {!!results?.count && (
         <Box
           className="anim-fade-up anim-delay-1"
-          sx={{ borderBottom: `1px solid ${theme.palette.divider}`, mb: 4 }}
+          sx={{ borderBottom: `1px solid ${theme.palette.divider}`, mb: { xs: 1.5, sm: 3 } }}
         >
           <Tabs
             value={activeTab}
