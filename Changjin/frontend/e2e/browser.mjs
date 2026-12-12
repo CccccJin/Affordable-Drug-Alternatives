@@ -2604,3 +2604,22 @@ test('sorting the same compound list does not change its structural clusters', a
     assert.deepEqual(await summaries(), original, 'group assignments changed after sorting by ' + sort);
   }
 });
+
+test('a name search keeps its structural map when the molecule drawing engine is offline', async () => {
+  await page.route('**/rdkit/RDKit_minimal.js*', route =>
+    route.fulfill({ status: 503, body: 'unavailable' }));
+  await go('/results?query=Aspirin&type=name');
+  await visible('CHEMBL25');
+  await byRole('tab', 'Analytics').click();
+  await page.getByText(/^(?:No projection available\.|Total Clusters)$/).first().waitFor();
+  assert.doesNotMatch(await body(), /No projection available/);
+  const choices = byRole('button', /Cluster \d+.*compounds?/);
+  assert.ok(await choices.count() > 1);
+  await byRole('tab', /Compounds \(/).click();
+  await byRole('textbox', /Filter these results/).fill('CHEMBL25');
+  await byRole('tab', 'Compounds (1)').waitFor();
+  await byRole('tab', 'Analytics').click();
+  await visible('Total Clusters');
+  assert.equal(await choices.count(), 1);
+  assert.match(await choices.first().innerText(), /Avg Similarity: 1\.000/);
+});

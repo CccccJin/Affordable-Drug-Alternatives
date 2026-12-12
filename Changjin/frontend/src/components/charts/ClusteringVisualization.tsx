@@ -25,8 +25,7 @@ import {
   useTheme,
 } from '@mui/material';
 import type { Compound } from '../../types/api';
-import { rdkitService } from '../../services/rdkit/rdkitService';
-import { loadFingerprintCorpus } from '../../services/search/fingerprintStore';
+import { fingerprintsForResults } from '../../services/api/staticSearchApi';
 import { buildChemicalSpace } from '../../services/search/chemicalSpace';
 
 /**
@@ -75,9 +74,8 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
   const space = projection?.compounds === compounds ? projection.space : null;
   const [spaceError, setSpaceError] = useState<string | null>(null);
 
-  // Fingerprints come from RDKit rather than from the corpus blob: the plot
-  // shows whatever is on screen, which after filtering and sorting is no longer
-  // aligned with corpus row order.
+  // Analytics can use the same verified fingerprint rows as search even if
+  // the separate drawing engine is unavailable.
   useEffect(() => {
     let cancelled = false;
     if (compounds.length === 0) {
@@ -90,12 +88,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
     setSelectedCluster(null);
     (async () => {
       try {
-        const { geometry } = await loadFingerprintCorpus();
-        const fingerprints = await Promise.all(
-          compounds.map(compound =>
-            rdkitService.getMorganFingerprint(compound.smiles, geometry)
-          )
-        );
+        const fingerprints = await fingerprintsForResults(compounds);
         if (cancelled) return;
         setSpaceError(null);
         setProjection({ compounds, space: buildChemicalSpace(fingerprints, CLUSTER_CUTOFF) });
@@ -272,7 +265,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                       ? 'No projection available.'
                       : compounds.length === 0
                         ? 'No compounds to project.'
-                        : `Fingerprinting ${compounds.length} compounds…`}
+                        : `Mapping ${compounds.length} compounds…`}
                   </Typography>
                 </Box>
               ) : (

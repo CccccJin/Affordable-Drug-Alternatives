@@ -372,7 +372,7 @@ interface ScoredCorpus {
   corpus: FingerprintCorpus;
 }
 
-const scoreAgainstCorpus = async (query: string | ResolveResponse, structureOnly = false): Promise<ScoredCorpus> => {
+const loadAlignedCorpus = async () => {
   const [compounds, fingerprints] = await Promise.all([
     loadCompounds(),
     loadFingerprintCorpus(),
@@ -388,6 +388,25 @@ const scoreAgainstCorpus = async (query: string | ResolveResponse, structureOnly
     );
   }
 
+  return { compounds, fingerprints };
+};
+
+/** Resolve filtered results by stable ID before selecting packed fingerprint rows. */
+export const fingerprintsForResults = async (results: Compound[]) => {
+  const { compounds, fingerprints } = await loadAlignedCorpus();
+  const { bytesPerRecord } = fingerprints.geometry;
+  return results.map(({ chembl_id, smiles }) => {
+    const row = compounds.byId.get(normalize(chembl_id));
+    if (row === undefined || compounds.records[row].smiles !== smiles) {
+      throw new Error('The selected structure does not match the fingerprint data. Refresh the page.');
+    }
+    const start = row * bytesPerRecord;
+    return fingerprints.bits.subarray(start, start + bytesPerRecord);
+  });
+};
+
+const scoreAgainstCorpus = async (query: string | ResolveResponse, structureOnly = false): Promise<ScoredCorpus> => {
+  const { compounds, fingerprints } = await loadAlignedCorpus();
   const { fingerprint, recordId } = await queryFingerprint(query, fingerprints, compounds, structureOnly);
   return {
     compounds: compounds.records,
