@@ -1,14 +1,24 @@
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMediaQuery } from '@mui/material';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { DrugSearch } from './DrugSearch';
-import { LoadBoundary } from '../common/LoadBoundary';
+import aspirinImage from '../../assets/aspirin.svg';
 import './narrative.css';
 
-const Molecule = lazy(() =>
-  import('../molecules/MoleculeViewer').then(m => ({ default: m.MoleculeViewer }))
-);
+function AspirinDrawing() {
+  const [unavailable, setUnavailable] = useState(false);
+  return unavailable ? <span role="status">Drawing unavailable</span> : (
+    <img
+      src={aspirinImage}
+      width={180}
+      height={95}
+      alt="Chemical structure of Aspirin"
+      onError={() => setUnavailable(true)}
+    />
+  );
+}
+
 const chapters = [
   {
     name: 'FDA product lookup',
@@ -226,16 +236,7 @@ export function ScrollNarrative() {
                   )}
                   {index === 1 && active === 1 && (
                     <div className="pill-structure">
-                      <Suspense fallback={<span>Drawing structure...</span>}>
-                        <LoadBoundary fallback={<span role="status">Drawing unavailable</span>}>
-                          <Molecule
-                            smiles="CC(=O)OC1=CC=CC=C1C(=O)O"
-                            width={180}
-                            height={95}
-                            label="Aspirin"
-                          />
-                        </LoadBoundary>
-                      </Suspense>
+                      <AspirinDrawing />
                       <span>
                         ASPIRIN
                         <br />

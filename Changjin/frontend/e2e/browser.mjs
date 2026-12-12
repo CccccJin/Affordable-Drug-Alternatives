@@ -1662,7 +1662,7 @@ test('a missing embedded structure search does not replace the FDA form on the h
 });
 
 test('an unavailable sample drawing cannot disable the five introduction chapters', async () => {
-  await page.route(/\/assets\/MoleculeViewer-[^/]+\.js(?:\?|$)/,
+  await page.route(/\/assets\/aspirin-[^/]+\.svg(?:\?|$)/,
     r => r.fulfill({ status: 503, body: 'unavailable' }));
   await go('/');
   const chapters = byRole('navigation', 'Introduction chapters');
@@ -2000,4 +2000,26 @@ test('compact phones and landscape displays keep the last chapter title and both
     assert.ok(start >= Math.max(header, art) && end < controls, JSON.stringify({width,height,start,end,header,controls,art}));
     await noOverflow();
   }
+});
+
+test('the aspirin example renders a complete drawing without loading the chemistry engine or corpus', async () => {
+  const requests = [];
+  page.on('request', request => requests.push(new URL(request.url()).pathname));
+  await go('/');
+  const steps = byRole('navigation', 'Introduction chapters').getByRole('button');
+  await steps.nth(1).click();
+  const drawing = byRole('img', 'Chemical structure of Aspirin');
+  await drawing.waitFor();
+  assert.deepEqual(requests.filter(path => /\/rdkit\/|\/data\/(?:compounds|fingerprints|descriptors)/i.test(path)), []);
+  assert.ok(await drawing.evaluate(async image => {
+    if (!(image instanceof HTMLImageElement)) return false;
+    await image.decode();
+    return image.naturalWidth === 180 && image.naturalHeight === 95;
+  }));
+  await byRole('button', 'Switch to dark mode').click();
+  await noOverflow();
+  await steps.nth(2).click();
+  await byRole('link', /Explore the aspirin neighborhood/).click();
+  await visible('CHEMBL25');
+  assert.ok(requests.some(path => path.endsWith('fingerprints.bin')));
 });
