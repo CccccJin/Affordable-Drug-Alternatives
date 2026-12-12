@@ -2,12 +2,20 @@
 
 [Open the website](https://cccccjin.github.io/Affordable-Drug-Alternatives/) · [Use and test the frontend](Changjin/frontend/README.md) · [Rebuild the data](Changjin/README.md#regulatory-data-release)
 
-- [FDA products](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?drug=Lipitor%2020%20mg) lets you choose a specific application and product, check its relationship to a second product and download the supporting records. Verified CMS NADAC amounts describe pharmacy acquisition costs. They cannot predict the amount a patient pays.
-- [ATC lookup](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=atc&drug=C10AA) shows a chemical subgroup. A shared class or a high structural similarity score does not establish therapeutic equivalence.
-- [Batch review](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=review) checks a list of public product IDs locally and compares previous snapshots. Keep patient information out of the tool.
-- [Structure search](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/search) explores compounds from ChEMBL in the browser.
+Start with the record you have.
 
-These tools are for research and source verification. Consult a pharmacist or prescriber before changing treatment. See the [domain glossary](CONTEXT.md), [release checks and limits](docs/research/2026-12-12-implementation.md) and [MedGemma 2 assessment](docs/research/medgemma-2.md).
+| Task | Example | What to check |
+|---|---|---|
+| Look up a name and strength | [Lipitor 20 mg](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?drug=Lipitor%2020%20mg) | Check the full Orange Book code, application and product number. Open a pair to see the evidence. |
+| Look up a package | [NDC 78206015201](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?drug=78206015201) | Check the selected package, unit and effective date before comparing. |
+| Review a biologic | [Humira 40 mg/0.4 mL](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?drug=Humira%2040%20mg%2F0.4%20mL) | Check the named reference product, strength, route and device. |
+| Browse a chemical subgroup | [ATC C10AA](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=atc&drug=C10AA) | Class membership alone cannot establish equivalence. |
+| Recheck records | [Batch review](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=review) | Compare up to 200 public FDA product IDs with an earlier download on your device. Keep patient information out of the tool. |
+| Explore ChEMBL | [Structure search](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/search) | Inspect a structure match and its fingerprint similarity. FDA evidence is a separate lookup. |
+
+[CMS NADAC](https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey) estimates US pharmacy acquisition costs. Your out-of-pocket cost may differ. The site is for research and source verification. Ask a pharmacist or prescriber before changing treatment.
+
+See the [domain glossary](CONTEXT.md), [release checks and limitations](docs/research/2026-12-12-quality.md), [regression report](docs/research/2026-12-12-regression.md) and [MedGemma 2 assessment](docs/research/medgemma-2.md).
 
 ## Archived comparative studies
 

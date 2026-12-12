@@ -1,88 +1,61 @@
 # ChemSearch frontend
 
-React/TypeScript application for structural similarity search and a separate
-FDA therapeutic-equivalence lookup. The static product is deployed to
-https://cccccjin.github.io/Affordable-Drug-Alternatives/ using GitHub Pages.
+[Open ChemSearch](https://cccccjin.github.io/Affordable-Drug-Alternatives/) on GitHub Pages. The React application looks up US drug products and explores ChEMBL structures in the browser. It reads versioned files from the site. It has no hosted search API or model service.
 
-## Development
+## Find a record
 
-Use Node 20.19+ (or a supported newer Node release).
+- On the [home page](https://cccccjin.github.io/Affordable-Drug-Alternatives/), enter a brand or generic name. Use the links in the header to go straight to FDA lookup, structures or history. The motion preference applies across views.
+- [FDA lookup](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives) also accepts a full application and product ID such as `NDA020702/002` or a surveyed 11-digit NDC such as `78206015201`. A package must resolve to a single product in the two indexes. An absent entry describes our coverage only.
+- Try `Lipitor 20 mg`, `Simlandi 40 mg/0.4 mL` or `Adapalene 0.1%`. The search preserves stated volume. A concentration per mL alone does not identify a fill. Simple masses can use mg, g, gm, mcg, ug, µg or μg. For complex or combination strengths, look up the full name and select a presentation. Suggested spellings require an explicit choice.
+- Choose two applications. Check each full TE code or biologic reference finding, strength, dosage form, route and device. For a biologic pair, `result.licenseRule` records the named reference finding separately from a product-level `U3`. See [ADR 0003](../../docs/adr/0003-biologic-presentations.md).
+- Where multiple surveyed NDCs exist, choose a package for either product. Swapping products also reverses the basis of the comparison. The link retains the selected IDs, package choices and release. A changed release requires a new selection. Download the JSON to keep the underlying evidence.
+- Use a class code or ingredient name in [WHO ATC classes](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=atc&drug=C10AA). Class membership alone cannot establish substitution. Orange Book groups, Purple Book families and ATC classes have different denominators and overlap.
+
+[CMS NADAC](https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey) estimates US pharmacy acquisition costs. It cannot predict patient payments. Ask a pharmacist or prescriber before changing treatment.
+
+## Review a list
+
+[Batch review](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/alternatives?view=review) accepts up to 200 distinct public FDA product IDs. Paste one per line or load a one-column CSV or TXT with an optional `product_id` header. Files are limited to 1 MB. Keep patient information out of the tool.
+
+A downloaded `fda-product-review/v2` JSON file includes additional surveyed packages. Reopen it to see changes since the previous release. Older v1 files have no second-package history. Previous values come from the imported file. The app never treats them as verified current records. Skipped rows are counted and the first 1,000 receive line numbers and reasons without the original input text.
+
+## Explore structures
+
+[Structure search](https://cccccjin.github.io/Affordable-Drug-Alternatives/#/search) accepts ChEMBL names, synonyms and case-sensitive SMILES. Choose explicitly when a name has multiple matches. Results show up to 50 records, 20 per page. Apply property limits before the search or narrow the returned records by text. Sorting, analytics and list export use the filtered set. An exact structure can share a fingerprint with other records. Similarity has no regulatory meaning.
+
+Analytics shows similarity and molecular weight distributions. Expand **View chart data** for bin counts and percentages. Missing weights are excluded and counted. Chemical space uses Morgan/Tanimoto distances, multidimensional scaling and Butina clustering. Select a point or press Enter on a cluster button to list its members and their similarities to the query. Sorting the list preserves cluster membership. The projection reuses verified fingerprints even when the drawing engine is unavailable.
+
+Each NADAC plot shows one full TE group and one pricing unit on a shared logarithmic scale. A product contributes its lowest verified amount once. Expand a row for all its package amounts, effective dates and product IDs. Select an NDC to open that specific package in FDA lookup. Each group stands on its own, independently of the structure queried.
+
+## Device storage
+
+The site keeps the ten most recent structure searches by default. Turn off **Remember structure searches** to pause new entries. Remove individual entries or clear the list in History. Favorites store ChEMBL IDs separately. These preferences use browser storage when available. Batch lists stay in the current tab. Search terms and selected records appear in the URL and may remain in browser history, copied links and downloaded files.
+
+## Development and validation
+
+From this directory, use Node 20.19+ with npm. The site uses relative assets and hash routes so it works under a GitHub Pages project path. Use localhost or HTTPS for the browser integrity checks.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-## User flows
-
-- Search by a ChEMBL name, synonym or case-sensitive SMILES. Ambiguous names
-  require a selection. Favorites store only ChEMBL IDs on the current device.
-  Structure search proposes candidates and cannot establish an FDA relationship.
-- In FDA products, try `Lipitor 20 mg` or `Cialis 20 mg`. Select two application
-  and product numbers to see the supporting fields, share a snapshot-specific
-  link or download JSON. Old links require re-selection after the data change.
-  A plain mass can use mg, g, gm, mcg, ug, µg or μg. For combinations and
-  concentrations, search by name and select a specific product.
-- For a biologic pair, `result.licenseRule` records the named reference finding.
-  A product-level `U3` calls for a check of strength, dosage form, route or device.
-  See the [presentation decision](../../docs/adr/0003-biologic-presentations.md).
-- WHO ATC classes can be opened by code (for example `C10AA`) or ingredient.
-  They have no cross-ingredient ranking or inferred substitution.
-- Batch review accepts up to 200 distinct public product IDs, one per line,
-  such as `NDA021368/003` or `BLA761201/001`. Paste them or load a single-column
-  CSV/TXT file with an optional `product_id` header. Reopen a downloaded review JSON
-  to inspect changes. Files are limited to 1 MB. This tab does not upload or
-  persist the list. Keep patient data out of the tool. A missing record only
-  describes index coverage. The JSON counts skipped rows and includes line
-  numbers and reasons for the first 1,000. It omits their original text.
-- Results show up to 50 matches, paginated 20 at a time. Text filtering, sorting,
-  compound details and CSV/JSON export are available. Empty filters can be cleared.
-- Analytics summarize the filtered result set, independently of pagination.
-  The distribution selector switches between similarity and molecular weight;
-  exact bin counts and percentages are available in the chart data disclosure.
-  Empty bins stay visible. Missing molecular weights are excluded and counted.
-- Chemical space uses MDS of Morgan/Tanimoto distances and Butina clusters.
-  Select a point or a keyboard-accessible cluster button to highlight a cluster;
-  selecting the same cluster button again clears the selection.
-- NADAC cost plots compare products inside FDA equivalence groups, with the
-  same logarithmic scale and pricing units shown on each row. NADAC describes
-  pharmacy acquisition costs. Patient payments and reimbursement are outside
-  the comparison. The static product has no AI search backend.
-
-## Data
-
-Search runs in the browser using RDKit and the precomputed ECFP4 corpus in
-`public/data/compounds.json` and `fingerprints.bin`. Molecular descriptors are
-loaded separately from `descriptors.json` when needed. Existing result snapshots
-are enriched after that load so charts do not mistake unloaded values for missing
-measurements. FDA/CMS loading and failure states are distinct from zero matches.
-
-The app uses hash routes and relative assets to support GitHub Pages project URLs.
-The [data release guide](../README.md#regulatory-data-release) covers the Python
-build and validation steps. The Vite build checks the name index against the
-corpus and embeds the regulatory snapshot ID. A mismatched data source is
-rejected without hiding results from the other sources.
-
-## Validation and deployment
+Run these checks before publishing.
 
 ```sh
-npm test -- --runInBand
 npm run lint
 npm run type-check
+npm test -- --runInBand
 npm run build
 npm run test:e2e
 ```
 
-The last command uses an installed Chrome via Playwright Core and serves the
-production build on loopback. Set `CHROME_CHANNEL` for a different installed
-Chromium channel. Use `SITE_URL=https://cccccjin.github.io/Affordable-Drug-Alternatives/ npm run test:e2e`
-to check the same release after deployment. The browser tests are a separate
-check from the GitHub Actions gates and use no patient records.
+The browser suite runs against the production files on loopback in an installed Chrome via Playwright Core. Set `CHROME_CHANNEL` to use another installed Chromium channel. To check a matching public release, run the following in the same checkout.
 
-The repository's `.github/workflows/deploy.yml` runs frontend tests, lint, type
-checks, production build and Python pipeline tests before deploying `dist/`.
-Deployment is triggered by a push to `main` or a manual workflow run.
+```sh
+SITE_URL=https://cccccjin.github.io/Affordable-Drug-Alternatives/ npm run test:e2e
+```
 
-When changing charts or interactions, also verify a real name search, Analytics
-property switching, cluster selection, empty-filter recovery, and the phone
-layout in light and dark mode. Unit tests cannot validate SVG layout.
+The site loads RDKit JavaScript and WebAssembly from its own origin. The build verifies them against the pinned npm package and checks the small CHEMBL25 illustration. After a deliberate chemistry or sample change, run `npm run draw:sample` and inspect the generated SVG. Descriptors and fingerprints are tied to the same ordered corpus. The application validates data file hashes before parsing and caching. The [data release guide](../README.md#regulatory-data-release) covers source rebuilding, dates and cross-file checks.
+
+A push to `main` or manual deployment runs [the Pages workflow](../../.github/workflows/deploy.yml). It gates deployment on Python tests, frontend lint, unit tests, type checks and a production build. Run browser tests separately. See the [release report](../../docs/research/2026-12-12-quality.md) for the measurements and known limits.

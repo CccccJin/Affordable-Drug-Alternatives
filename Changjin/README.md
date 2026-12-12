@@ -1,18 +1,10 @@
 # Chemical Similarity Search
 
-Two things share this directory, and it matters which one you want:
+The [published website](https://cccccjin.github.io/Affordable-Drug-Alternatives/) runs in the browser from files in [frontend/](frontend/README.md). Use the Python pipeline below to rebuild its FDA, CMS, RxNav and ChEMBL data. The site does not call the local FastAPI prototype or run model inference.
 
-- **`frontend/` — the deployed product.** A React SPA that runs the whole search
-  in the browser against precomputed data, hosted at
-  <https://cccccjin.github.io/Affordable-Drug-Alternatives/>. No server. It is
-  what a visitor uses, and it is where the FDA substitutability layer lives.
-- **This Python package — the API and the data pipeline.** A FastAPI service
-  over RDKit and DuckDB, plus the scripts that build every file the frontend
-  ships. The service is containerised and tested but is *not* currently
-  deployed anywhere; the frontend does not call it.
-
-Anything below documents the Python side unless it says otherwise. For the
-frontend see [the frontend guide](frontend/README.md).
+> **Local API limitation**
+>
+> The separate [`/search` prototype](main.py) can replace a ChEMBL ID with a preferred name. Its optional post-processing supplies fixed example values for cost, CNS MPO and toxicity, and reuses a fingerprint score for the embedding field. Those values and any derived rankings lack a measured basis. Keep them out of evidence, treatment and cost comparisons. The request's `filters` object is not applied by that route. Use the [website](frontend/README.md) for the verified workflows.
 
 ## Regulatory data release
 
@@ -27,13 +19,24 @@ python substitutability.py coverage
 python -m pytest tests/ -q
 ```
 
-The refresh downloads new Orange Book, Purple Book, openFDA NDC and NADAC files. It resolves ATC records through RxNav and may take some time on a cold cache. A temporary build checks the FDA records, NDC packages, acquisition costs, metadata and cross-file consistency before replacing the working files. The separate RxNorm adjudicator cache is not a substitute for the ATC release cache.
+The refresh builds a temporary database and audits product IDs, packages, units and source versions before replacing the working files. A concurrent refresh cannot take over the same cache. If a write fails, the publisher restores the previous files. The separate RxNorm adjudicator and ATC release caches serve different queries.
 
-- To replay a complete local download, run `python refresh_extracts.py --offline` or supply a source directory after `--offline`. Include the original archives, extracted files and `rxnav_atc.sqlite` with their original timestamps. The three `price_compare.py export*` commands also rebuild the entire linked release from cache.
-- Check the dates reported by `check_data_freshness.py`. Review sources at 60 days. At 90 days, the freshness check fails. A fresh build date cannot make old inputs current. Monthly Purple Book files use the first of the stated month as a conservative date.
-- To refresh the separate panel of named RxCUI checks, run `python price_compare.py sanity`. This can use the RxNav network service when a concept is absent locally. Keep prior evaluation manifests if comparing releases.
-- For an unchanged structural corpus, `python select_demo_compounds.py --synonyms-only` regenerates just the name aliases from the matching ChEMBL export. A new corpus also needs aligned descriptors and a new `fingerprints.bin` from `python export_demo_fingerprints.py`.
-- Review all three regulatory extracts and their shared snapshot ID before publishing. The [release notes](../docs/research/2026-12-12-implementation.md) explain the coverage denominators and limits. The local rebuild does not publish the site.
+- For an offline replay, run `python refresh_extracts.py --offline` against the cache or pass a source directory after `--offline`. Keep the original file timestamps. Include `orangebook/EOBZIP.zip`, its matching `products.txt`, `patent.txt` and `exclusivity.txt`, the cumulative Purple Book file, the full openFDA NDC directory, the NADAC CSV and `rxnav_atc.sqlite`. A small local database built from only some sources cannot serve as a complete release.
+- Review every source at 60 days. The freshness check fails at 90 days. Monthly Purple Book files use the first day of the stated month as a conservative date. A newer export date leaves these ages unchanged. Keep all three regulatory JSON files together. Their snapshot binds the source versions, data, lookup indexes and rule text. Identical reruns can retain an ID across dates, so the check also verifies one generation date.
+- The three `price_compare.py export*` commands rebuild the linked release from cache. `python price_compare.py sanity` refreshes a separate panel of named RxCUI checks and may contact RxNav. Preserve evaluation manifests to compare releases.
+- With an unchanged structural corpus, `python select_demo_compounds.py --synonyms-only` refreshes aliases. For a new corpus, regenerate compounds, descriptors and aliases with `python select_demo_compounds.py` and then run `python export_demo_fingerprints.py`. Keep the matching metadata with the files and verify the frontend build before deployment.
+
+### Independent verification
+
+Run these checks from the repository root. RDKit 2025.03.5 reproduced all fingerprints and descriptor rows from the committed corpus. The [structural metadata](frontend/public/data/metadata.json) records the file hashes. The regulatory replay requires the trusted local evaluation caches and frozen labels. Passing `--report NEW_FILE.md` creates a new report. An existing report cannot be overwritten by the replay.
+
+```sh
+python docs/research/replay-structure-checks.py --source chembl_export.csv
+python docs/research/replay-regulatory-checks.py
+node docs/research/verify-static-snapshot.mjs
+```
+
+The last script uses Node 25.2.1 to import TypeScript directly. It checks the committed files through the browser's lookup and comparison functions. See the [current results](../docs/research/2026-12-12-quality.md), [label-level report](../docs/research/2026-12-12-regression.md), [ingredient and ATC decision](../docs/adr/0004-atc-product-identity.md) and [ambiguous product decision](../docs/adr/0005-orange-book-product-ambiguity.md). A local rebuild leaves the public site unchanged.
 
 ## Core Technology Stack
 
@@ -215,38 +218,15 @@ All request/response models are defined in `models.py`. Below are concise specs 
   }
   ```
 
-### POST `/search` (Structural similarity)
-- Compute RDKit fingerprint for input SMILES and Tanimoto (or cosine over bit vectors) vs precomputed `fingerprint_bin` in DuckDB, with optional post-processing.
-- Request (`SearchRequest`):
-  ```json
-  {
-    "smiles": "CC(=O)Oc1ccccc1C(=O)O",
-    "threshold": 0.7,
-    "metric": "tanimoto",
-    "enable_post_processing": true,
-    "filters": { "mw": { "lt": 500 }, "logp": { "gt": 0.5 } },
-    "max_results": 50
-  }
-  ```
-- Response (`SearchResponse`):
-  ```json
-  {
-    "count": 123,
-    "results": [ { "chembl_id": "CHEMBL25", "smiles": "...", "similarity": 0.91 } ],
-    "post_processed": {
-      "ranked_candidates": [ { "smiles": "...", "combined_score": 0.82, "mw": 298.4, "cns_mpo": 4.5, "toxicity_flag": false } ],
-      "filtered_out": [ { "smiles": "...", "removal_reasons": ["High molecular weight"] } ],
-      "clusters": [ { "size": 10, "avg_similarity": 0.75, "representative": { "smiles": "..." } } ],
-      "recommendations": [ { "smiles": "..." } ]
-    }
-  }
-  ```
-- Curl:
-  ```bash
-  curl -s -X POST http://127.0.0.1:8000/search \
-    -H 'Content-Type: application/json' \
-    -d '{"smiles":"CC(=O)Oc1ccccc1C(=O)O","threshold":0.7,"metric":"tanimoto","enable_post_processing":true,"max_results":20}'
-  ```
+### POST `/search` (local prototype)
+
+Use the basic fingerprint search only for development. The preferred-name mapping can overwrite identifiers. The filters and post-processing have the limitations described [above](#chemical-similarity-search). To inspect the basic response without sample post-processing fields, run the following against your local server.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/search \
+  -H 'Content-Type: application/json' \
+  -d '{"smiles":"CC(=O)Oc1ccccc1C(=O)O","threshold":0.7,"metric":"tanimoto","enable_post_processing":false,"max_results":20}'
+```
 
 ### POST `/search_ai` (AI Search — ChemBERTa)
 - Compute ChemBERTa embedding for input SMILES and cosine similarity vs precomputed embeddings from `chemberta_embeddings`.
