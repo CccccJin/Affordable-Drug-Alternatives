@@ -246,3 +246,14 @@ def test_biologic_export_retains_all_verified_packages_of_one_presentation(conn)
     ]
     assert group["sav"][0]["tn"] == "00002000101"
     assert payload["meta"]["coverage"]["packages"] == 5
+
+@pytest.mark.parametrize("text", [
+    "40.00000000000000001 mg/0.8 mL", "40 mg/0.79999999999999999 mL",
+    "-40 mg/0.8 mL", "1,040 mg/0.8 mL", "40 mg/0.8 mL + 1 mg",
+])
+def test_ambiguous_or_nearby_biologic_strengths_do_not_inherit_a_package(conn, text):
+    conn.execute("UPDATE ndc_product SET active_ingredients=? WHERE ndc9='000010001'",
+                 ('[{"name":"ADALIMUMAB","strength":"' + text + '"}]',))
+    family = only_group(build_payload(conn))
+    assert next(m for m in family["mem"] if m["t"] == "Humira")["ndc"] is None
+    assert family["sav"] == []

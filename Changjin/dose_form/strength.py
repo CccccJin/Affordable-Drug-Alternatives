@@ -25,6 +25,7 @@ import csv
 import re
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,11 +42,13 @@ class StrengthKind(str, Enum):
 
 @dataclass(frozen=True)
 class Quantity:
-    value: float
+    # Product identity compares exact amounts. Only the separate, explicitly
+    # tolerant comparison rules below use the configured numeric tolerances.
+    value: Fraction
     unit: str
 
     def __str__(self) -> str:
-        return f"{self.value:g} {self.unit}"
+        return f"{float(self.value):g} {self.unit}"
 
 
 @dataclass(frozen=True)
@@ -93,20 +96,20 @@ class StrengthVerdict:
 
 # --- units ----------------------------------------------------------------
 @lru_cache(maxsize=None)
-def _units() -> dict[str, tuple[str, float]]:
+def _units() -> dict[str, tuple[str, Fraction]]:
     with (VOCAB / "unit.csv").open(encoding="utf-8") as fh:
         return {r["unit"].strip().upper():
-                (r["canonical"].strip().upper(), float(r["factor"]))
+                (r["canonical"].strip().upper(), Fraction(r["factor"]))
                 for r in csv.DictReader(fh)}
 
 
-def _quantity(value: float, unit: str) -> Quantity | None:
+def _quantity(value: str, unit: str) -> Quantity | None:
     table = _units()
     key = unit.strip().upper()
     if key not in table:
         return None
     canonical, factor = table[key]
-    return Quantity(round(value * factor, 9), canonical)
+    return Quantity(Fraction(value) * factor, canonical)
 
 
 # --- parsing --------------------------------------------------------------
@@ -151,29 +154,33 @@ def _parse_component(text: str) -> Component | None:
     # the second is the concentration.
     concs = _CONC.findall(text)
     for num, unit, den_num, den_unit in concs:
-        numerator = _quantity(float(num), unit)
-        denominator = _quantity(float(den_num) if den_num else 1.0, den_unit)
+        numerator = _quantity(num, unit)
+        denominator = _quantity(den_num or "1", den_unit)
         if numerator is None or denominator is None:
             continue
-        if denominator.value <= 0:
+        if numerator.value <= 0 or denominator.value <= 0:
             return None
-        if den_num and float(den_num) != 1.0:
+        if den_num and Fraction(den_num) != 1:
             # "50MG/25ML" states the total in the pack and its volume.
-            total = total or numerator
-            if concentration is None:
-                concentration = (
-                    Quantity(round(numerator.value / denominator.value, 9),
-                             numerator.unit),
-                    Quantity(1.0, denominator.unit))
-        else:
-            concentration = (numerator, denominator)
+            if total is not None and total != numerator:
+                return None
+            total = numerator
+        stated = (
+            Quantity(numerator.value / denominator.value, numerator.unit),
+            Quantity(Fraction(1), denominator.unit),
+        )
+        # A parenthetical restatement must agree with the pack figure.
+        # Neither position in the text is grounds to override the other.
+        if concentration is not None and concentration != stated:
+            return None
+        concentration = stated
 
     if total is None and concentration is None:
         # A plain amount, with any parenthesised restatement ignored.
         head = text.split("(")[0]
         m = _PLAIN.search(head)
         if m:
-            total = _quantity(float(m.group(1)), m.group(2))
+            total = _quantity(m.group(1), m.group(2))
 
     if total is None and concentration is None:
         return None
@@ -215,7 +222,7 @@ def normalize_strength(
 
 
 # --- comparison -----------------------------------------------------------
-def _close(a: float, b: float) -> bool:
+def _close(a: float | Fraction, b: float | Fraction) -> bool:
     cfg = config()["strength"]
     return abs(a - b) <= max(cfg["absolute_tolerance_mg"],
                              cfg["relative_tolerance"] * max(abs(a), abs(b)))

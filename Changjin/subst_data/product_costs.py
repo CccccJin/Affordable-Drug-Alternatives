@@ -11,7 +11,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 from dose_form import Equivalence, compare_dose_forms, normalize_dose_form
-from .nadac import BRAND_CLASSES, PACKAGE_JOIN, mg_per_pricing_unit
+from .nadac import BRAND_CLASSES, PACKAGE_JOIN, exact_mg_per_unit
 
 
 @lru_cache(maxsize=1024)
@@ -31,14 +31,14 @@ def _dose(text, unit):
     text = re.sub(r"^EQ\s+|\s+BASE$", "", text)
     if unit == "EA" and "/" in text and not re.search(r"/\s*1$", text):
         return None
-    value = mg_per_pricing_unit(text, unit)
+    value = exact_mg_per_unit(text, unit)
     if not value or value <= 0:
         return None
     # Preserve the stated denominator for liquids, including the pack size.
     denominator = text.partition("/")[2].replace(" ", "")
     if unit != "EA":
         denominator = re.sub(r"^1(?=[A-Z])", "", denominator)
-    return round(value, 9), denominator if unit != "EA" else ""
+    return value, denominator if unit != "EA" else ""
 
 
 def _matches(product, quote):

@@ -16,6 +16,7 @@ from collections import defaultdict
 from .grade import biologic_relationship, catalogue_payload, reference_key
 from .nadac import NADAC_DISCLAIMER, PACKAGE_JOIN, package_count, package_fields
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 CACHE = Path(__file__).resolve().parent / "cache"
@@ -30,15 +31,17 @@ _DEVICES = {
     "SINGLE-DOSE VIAL": r"\b(?:VIAL|VL)\b",
     "MULTI-DOSE VIAL": r"\b(?:VIAL|VL)\b",
 }
-_MASS_VOLUME = re.compile(r"(?<![\d.])(\d*\.?\d+)\s*MG\s*/\s*(\d*\.?\d+)?\s*ML\b", re.I)
+_MASS_VOLUME = re.compile(r"(?<!\S)(\d*\.?\d+)\s*MG\s*/\s*(\d*\.?\d+)?\s*ML(?!\S)", re.I)
 
 
-def _dose(text):
-    matches = _MASS_VOLUME.findall(text or "")
-    if len(matches) == 1:
-        amount, volume = matches[0]
-        return float(amount), float(volume or 1)
-    return None
+def _dose(text, *, description=False):
+    """Structured strengths must match in full. Only the CMS description includes other words."""
+    text = (text or "").strip()
+    matches = list(_MASS_VOLUME.finditer(text))
+    if len(matches) != 1 or (not description and matches[0].group() != text):
+        return None
+    amount, volume = Decimal(matches[0][1]), Decimal(matches[0][2] or 1)
+    return (amount, volume) if amount > 0 and volume > 0 else None
 
 
 def _matches(product, quote) -> bool:
@@ -58,7 +61,7 @@ def _matches(product, quote) -> bool:
     return (strength is not None and len(active) == 1
             and (active[0].get("name") or "").upper().strip() in
             {product["proper_name_key"], product["ref_proper_name_key"] or product["proper_name_key"]}
-            and strength == _dose(active[0].get("strength")) == _dose(description))
+            and strength == _dose(active[0].get("strength")) == _dose(description, description=True))
 
 
 def _acquisition_costs(conn, products):

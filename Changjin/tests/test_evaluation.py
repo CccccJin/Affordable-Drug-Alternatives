@@ -350,8 +350,13 @@ def test_evaluation_keeps_distinct_products_and_never_substitutes_a_missing_stre
     ("10 ML X 20 MG/ML Injection", "EQ 200MG IRON/10ML (EQ 20MG IRON/ML)", True),
     ("10 ML X 20 MG/ML Injection", "EQ 100MG IRON/5ML (EQ 20MG IRON/ML)", False),
     ("10 ML X 20 MG/ML Injection", "100MG/10ML (10MG/ML)", False),
+    ("10 ML X 20 MG/ML Injection", "100MG/10ML (20MG/ML)", False),
+    ("10 ML X 20 MG/ML Injection", "20MG/ML (100MG/10ML)", False),
+    ("10 ML X 20 MG/ML Injection", "20MG/ML (200MG/10ML)", True),
     ("10 ML X 20 MG/ML Injection", "20MG/ML", True),
     ("10 ML X 20 MG/ML Injection", "20MG", False),
+    ("10.00000000000000001 ML X 20 MG/ML Injection", "200MG/10ML (20MG/ML)", False),
+    ("0 ML X 20 MG/ML Injection", "20MG/ML", False),
 ])
 def test_explicit_fill_and_concentration(rx, ob, expected):
     from subst_data.grade import matches_fill_volume
@@ -449,14 +454,16 @@ def test_combination_queries_bind_each_amount_to_its_ingredient(tmp_path):
         def concept(self, cui):
             fields = {"1": ("X 10 MG", "Y 100 MG"), "2": ("Y 100 MG", "X 25 MG"),
                       "3": ("Y 100 MG", "X 10 MG"), "4": ("Y 10 MG", "X 100 MG"),
-                      "5": ("X 10 MG",), "6": ("Y 10 MG", "X 10 MG")}
+                      "5": ("X 10 MG",), "6": ("Y 10 MG", "X 10 MG"),
+                      "7": ("X 10.00000000000000001 MG", "Y 100 MG"),
+                      "8": ("X 0.0100 G", "Y 100000 MCG")}
             return Concept(cui, tty="SCD", strengths=fields[cui], dose_forms=("Oral Tablet",),
                            ndc9=(cui,), atc=("A01AA01",))
 
     db = tmp_path / "combo.sqlite"
     with sqlite3.connect(db) as conn:
         conn.executescript(build_db.SCHEMA)
-        for cui in "123456":
+        for cui in "12345678":
             app = "NDA000001" if cui == "1" else "ANDA000002"
             conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES (?,?)", (cui, app))
         for app in ("NDA000001", "ANDA000002"):
@@ -465,9 +472,10 @@ def test_combination_queries_bind_each_amount_to_its_ingredient(tmp_path):
                              "strength,dosage_form,route,mkt_type,te_code) "
                              "VALUES (?,?,'X; Y','X Y',?,'TABLET','ORAL','RX','AB')", (app, str(i), amount))
     adj = Adjudicator(db, backend=Rx())
-    for other in "2456":
+    for other in "24567":
         assert adj.judge("1", other).grade != "A"
     assert adj.judge("1", "3").rule_id == "A1"
+    assert adj.judge("1", "8").rule_id == "A1"
     assert {m["strength"] for m in adj.a_grade_group("6")[1]} == {"10MG;10MG"}
     assert parse_strength(".5 MG") == parse_strength("0.5 MG") != parse_strength("5 MG")
 
@@ -481,14 +489,15 @@ def test_a_shared_total_or_an_unverified_ndc_strength_cannot_pin_a_concentration
     class Rx:
         def concept(self, cui):
             values = {"1": ("X 5 MG/ML",), "2": ("X 5 MG/5 ML",), "3": ("X 1 MG/ML",),
-                      "4": ("X 5 MG",), "5": (), "6": ("X 5 MG/0 ML",)}
+                      "4": ("X 5 MG",), "5": (), "6": ("X 5 MG/0 ML",),
+                      "7": ("X 5.00000000000000001 MG/ML",), "8": ("X 5000 MCG/ML",)}
             return Concept(cui, tty="SCD", strengths=values[cui], dose_forms=("Injection",),
                            ndc9=(cui,), atc=("A01AA01",))
 
     db = tmp_path / "dilutions.sqlite"
     with sqlite3.connect(db) as conn:
         conn.executescript(build_db.SCHEMA)
-        for cui in "123456":
+        for cui in "12345678":
             app = "NDA000001" if cui == "1" else "ANDA000002"
             conn.execute("INSERT INTO ndc_product (ndc9,appl_no,active_ingredients) VALUES (?,?,?)",
                          (cui, app, '[{"name":"X","strength":"5 MG/ML"}]'))
@@ -498,8 +507,9 @@ def test_a_shared_total_or_an_unverified_ndc_strength_cannot_pin_a_concentration
                              "strength,dosage_form,route,mkt_type,te_code) "
                              "VALUES (?,?,'X','X',?,'INJECTION','INTRAVENOUS','RX','AP')", (app, str(i), amount))
     adj = Adjudicator(db, backend=Rx())
-    for other in "23456":
+    for other in "234567":
         assert adj.judge("1", other).grade != "A", other
+    assert adj.judge("1", "8").grade == "A"
     assert {r["strength"] for r in adj.a_grade_group("1")[1]} == {"5MG/ML"}
     assert {r["strength"] for r in adj.a_grade_group("2")[1]} == {"5MG/5ML (1MG/ML)"}
     assert not adj.a_grade_group("5")[1]

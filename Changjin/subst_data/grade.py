@@ -13,17 +13,20 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from fractions import Fraction
 from string import Formatter
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
 try:
     from .ndcutil import normalize_ndc9
+    from .units import MG_PER_UNIT
     from . import rxnav
 except ImportError:                                   # direct script execution
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from subst_data.ndcutil import normalize_ndc9
+    from subst_data.units import MG_PER_UNIT
     from subst_data import rxnav
 
 DB_PATH = Path(__file__).resolve().parent / "cache" / "substitutability.sqlite"
@@ -208,7 +211,6 @@ RULE_CATALOGUE = _catalogue(
          "The available classification cannot establish the identity of both products."),
 )
 
-_UNIT_TO_MG = {"MG": 1.0, "G": 1000.0, "GM": 1000.0, "MCG": 0.001, "UG": 0.001, "NG": 1e-6}
 _STRENGTH_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*(MG|MCG|UG|NG|GM|G|%|UNIT|UNITS|IU|MEQ|ML)\b")
 
 
@@ -276,13 +278,13 @@ def parse_strength(text: str | None) -> frozenset:
     out = set()
     text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.upper())
     for amount, unit in _STRENGTH_RE.findall(text):
-        value, unit = float(amount), unit.upper()
-        if unit in _UNIT_TO_MG:
-            out.add((round(value * _UNIT_TO_MG[unit], 9), "MG"))
+        value, unit = Fraction(amount), unit.upper()
+        if unit in MG_PER_UNIT:
+            out.add((value * MG_PER_UNIT[unit], "MG"))
         elif unit == "ML":
             continue                    # a volume denominator, not a strength
         else:
-            out.add((round(value, 9), "UNITS" if unit in ("UNIT", "UNITS", "IU") else unit))
+            out.add((value, "UNITS" if unit in ("UNIT", "UNITS", "IU") else unit))
     return frozenset(out)
 
 
@@ -406,9 +408,13 @@ def dose_form_compatible(rxnorm_forms, ob_dosage_form: str | None) -> bool:
     return True
 
 
-def _fill_volume(name: str | None) -> float | None:
+def _fill_volume(name: str | None) -> Fraction | None:
     volume = re.match(r"^\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", name or "", re.I)
-    return float(volume[1]) if volume else None
+    return Fraction(volume[1]) if volume else None
+
+
+def _stated_fills(strength: str) -> set[Fraction]:
+    return {Fraction(value) for value in re.findall(r"/\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", strength, re.I)}
 
 
 def matches_fill_volume(rx_name: str | None, ob_strength: str | None) -> bool:
@@ -420,6 +426,8 @@ def matches_fill_volume(rx_name: str | None, ob_strength: str | None) -> bool:
     volume = _fill_volume(rx_name)
     if volume is None:
         return True
+    if volume <= 0:
+        return False
     from dose_form import normalize_strength
     strength = re.sub(r"(?<=MG) (?:BASE|IRON)(?=/)", "", ob_strength or "", flags=re.I)
     a = normalize_strength(rx_name).components
@@ -429,7 +437,7 @@ def matches_fill_volume(rx_name: str | None, ob_strength: str | None) -> bool:
     if a[0].concentration != b[0].concentration:
         return False
     # A plain "/ML" is a pricing basis and states no fill volume.
-    fills = {float(value) for value in re.findall(r"/\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", strength, re.I)}
+    fills = _stated_fills(strength)
     return fills == {volume} if fills else b[0].total is None
 
 
@@ -563,8 +571,7 @@ def _matches_pb_concept(side: Side, row) -> bool:
         volume = _fill_volume(side.concept.name)
         if volume is None:
             return True
-        fills = re.findall(r"/\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", strength, re.I)
-        return {float(x) for x in fills} == {volume}
+        return volume > 0 and _stated_fills(strength) == {volume}
     return bool(rx[0].total and rx[0].total == pb[0].total and not pb[0].concentration)
 
 

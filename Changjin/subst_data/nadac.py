@@ -23,8 +23,11 @@ import sqlite3
 import urllib.request
 from contextlib import closing
 from datetime import datetime
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
+
+from .units import MG_PER_UNIT
 
 CACHE = Path(__file__).resolve().parent / "cache"
 NADAC_DIR = CACHE / "nadac"
@@ -76,9 +79,6 @@ _STRENGTH_RE = re.compile(
     r"^\s*(?P<amount>\.?\d+(?:\.\d+)?)\s*(?P<unit>[a-zA-Z%]+)\s*"
     r"(?:/\s*(?P<den_amount>\d+(?:\.\d+)?)?\s*(?P<den_unit>[a-zA-Z%]+)?)?\s*$"
 )
-
-_TO_MG = {"MG": 1.0, "G": 1000.0, "GM": 1000.0, "MCG": 0.001, "UG": 0.001,
-          "NG": 1e-6, "KG": 1e6}
 
 #: Denominator units that correspond to each NADAC pricing unit.
 _DENOM_FOR_PRICING_UNIT = {
@@ -153,22 +153,34 @@ def mg_per_pricing_unit(strength: str | None, pricing_unit: str) -> float | None
     a transdermal patch dosed ``4.6 mg/24h`` has no mg-per-gram meaning. The
     caller must then fall back to the per-unit price rather than invent a value.
     """
+    exact = exact_mg_per_unit(strength, pricing_unit)
+    if not exact:
+        return None
+    try:
+        return float(exact) or None
+    except OverflowError:
+        return None
+
+
+@lru_cache(maxsize=4096)
+def exact_mg_per_unit(strength: str | None, pricing_unit: str) -> Fraction | None:
+    """Compare decimal strengths exactly before converting amounts for display."""
     if not strength or not pricing_unit:
         return None
     m = _STRENGTH_RE.match(strength.strip())
     if not m:
         return None
     unit = (m.group("unit") or "").upper()
-    if unit not in _TO_MG:
+    if unit not in MG_PER_UNIT:
         return None
     try:
-        amount_mg = float(m.group("amount")) * _TO_MG[unit]
+        amount_mg = Fraction(m.group("amount")) * MG_PER_UNIT[unit]
+        den_amount = Fraction(m.group("den_amount") or 1)
     except ValueError:
         return None
 
     den_unit = (m.group("den_unit") or "").upper()
-    den_amount = float(m.group("den_amount") or 1)
-    if den_amount == 0:
+    if den_amount <= 0 or amount_mg <= 0:
         return None
 
     allowed = _DENOM_FOR_PRICING_UNIT.get(pricing_unit.upper())
@@ -180,9 +192,9 @@ def mg_per_pricing_unit(strength: str | None, pricing_unit: str) -> float | None
         return None
 
     if pricing_unit.upper() == "GM" and key == "MG":
-        den_amount /= 1000.0            # e.g. "1 mg/100mg" -> per 0.1 g
+        den_amount /= 1000              # e.g. "1 mg/100mg" -> per 0.1 g
     elif pricing_unit.upper() == "ML" and key == "L":
-        den_amount *= 1000.0
+        den_amount *= 1000
     return amount_mg / den_amount
 
 

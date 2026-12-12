@@ -291,10 +291,15 @@ def test_oral_aa_uses_a2_and_cannot_be_mixed_with_ab(conn):
 def test_amounts_have_a_package_and_a_date_and_require_correct_dose(conn):
     brand = next(m for m in only_group(build_payload(conn))["mem"] if m["b"])
     assert (brand["no"], brand["ndc"], brand["date"]) == ("001", "00001000101", "2026-08-26")
-    for bad in ("40 mg/5mL", "40 mg/24h", "40 mg/2", ""):
+    for bad in ("40 mg/5mL", "40 mg/24h", "40 mg/2", "", "40.00000000000001 mg/1",
+                "39.999999999999999999999 mg/1"):
         conn.execute("UPDATE ndc_product SET active_ingredients=? WHERE ndc9='000010001'",
                      (ingredients(bad),))
-        assert only_group(build_payload(conn))["sv"] is None
+        assert only_group(build_payload(conn))["sv"] is None, bad
+    for exact in ("0.04000 g/1", "40000 mcg/1", "040.000 mg/1"):
+        conn.execute("UPDATE ndc_product SET active_ingredients=? WHERE ndc9='000010001'",
+                     (ingredients(exact),))
+        assert only_group(build_payload(conn))["sv"] == 99.0, exact
 
 
 @pytest.mark.parametrize("column,value", [
