@@ -6,11 +6,13 @@ Print diagnostics only. No downloads, label regeneration or report replacement.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import re
 import sys
 from collections import Counter
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -32,7 +34,7 @@ def packages():
     wanted = {}
     survey = None
     for name in ("substitutability", "biologics"):
-        data = json.loads((DATA / f"{name}.json").read_bytes())
+        data = json.loads((DATA / f"{name}.json").read_bytes(), parse_float=Decimal)
         date = data["meta"]["sources"]["nadac"]["date"].replace("-", "")
         if survey and survey != date:
             raise ValueError("Mismatched surveys")
@@ -41,10 +43,11 @@ def packages():
             for member in group["mem"]:
                 if member["p"] is None:
                     continue
-                key = member["ndc"]
-                identity = member["a"], member["no"]
-                if not key or wanted.setdefault(key, identity) != identity:
-                    raise ValueError(f"Missing or shared package number {key}")
+                for quote in [member, *member.get("other_packages", [])]:
+                    key = quote["ndc"]
+                    identity = member["a"], member["no"], quote["date"], quote["u"], quote["p"]
+                    if not key or wanted.setdefault(key, identity) != identity:
+                        raise ValueError(f"Missing or shared package number {key}")
 
     def active(item):
         return ((item.get("marketing_start_date") or "00010101") <= survey
@@ -64,7 +67,22 @@ def packages():
     for key in wanted:
         if seen[key] != 1:
             raise ValueError(f"{key} has {seen[key]} directory records")
-    print("Unique packages checked", len(wanted), survey)
+    # The release builder uses SQLite floats. Check the original survey independently
+    # with decimal arithmetic and demand one unambiguous amount for each active package.
+    week = datetime.strptime(survey, "%Y%m%d").strftime("%m/%d/%Y")
+    amounts = {}
+    with (CACHE / "nadac/nadac_current.csv").open(encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            key = row["NDC"].strip()
+            if row["As of Date"] != week or key not in wanted:
+                continue
+            effective = datetime.strptime(row["Effective Date"], "%m/%d/%Y").date().isoformat()
+            amount = Decimal(row["NADAC Per Unit"])
+            amounts.setdefault(key, set()).add((effective, row["Pricing Unit"], amount))
+    for key, identity in wanted.items():
+        if amounts.get(key) != {identity[2:]}:
+            raise ValueError(f"Survey evidence differs for {key}")
+    print("Unique directory and survey packages checked", len(wanted), survey)
 
 
 def masses(fields):
@@ -110,7 +128,7 @@ def replay():
 
 if __name__ == "__main__":
     for filename in ("evalset.json", "rxnav_cache.sqlite", "structures.pkl", "substitutability.sqlite",
-                     "openfda/drug-ndc-0001-of-0001.json"):
+                     "openfda/drug-ndc-0001-of-0001.json", "nadac/nadac_current.csv"):
         if not (CACHE / filename).is_file():
             sys.exit(f"Missing original local cache: {filename}")
     replay()

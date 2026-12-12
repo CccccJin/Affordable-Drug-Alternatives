@@ -141,3 +141,15 @@ def test_changing_a_release_record_or_losing_source_hashes_fails_closed(tmp_path
     payload["meta"]["sources"]["purple_book"].pop("sha256", None)
     path.write_text(json.dumps(payload))
     assert any(row["stale"] for row in check(today=date(2027, 1, 2), data_dir=tmp_path))
+
+def test_one_snapshot_cannot_claim_two_versions_of_a_shared_source(tmp_path):
+    build(tmp_path)
+    data = {name: json.loads((tmp_path / name).read_text()) for name in EXTRACTS}
+    data["atc_classes.json"]["meta"]["sources"]["nadac"]["sha256"] = "b" * 64
+    # Even a newly generated snapshot ID cannot reconcile two different surveys.
+    snapshot = snapshot_id(data)
+    for name, payload in data.items():
+        payload["meta"]["snapshot"] = snapshot
+        (tmp_path / name).write_text(json.dumps(payload))
+    report = check(today=date(2027, 1, 2), data_dir=tmp_path)
+    assert all(item["stale"] and "nadac" in item["note"] for item in report)

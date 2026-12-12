@@ -325,3 +325,18 @@ def test_exact_package_must_be_listed_for_the_survey_date(conn, change):
     group = only_group(build_payload(conn))
     assert group["sv"] is None
     assert next(m for m in group["mem"] if m["t"] == "LIPITOR")["p"] is None
+
+def test_export_preserves_other_verified_packages_without_counting_products_twice(conn):
+    conn.executemany("INSERT INTO nadac_acquisition_cost VALUES (?,?,?,?,?,?)", [
+        ("000010001", 23.45, "EA", "B", "00001000102", "2026-08-19"),
+        ("000010001", 0.02, "EA", "B", "00001000103", "2026-08-19"),
+    ])
+    conn.execute("INSERT INTO ndc_package VALUES ('00001000102','000010001','2026-08-01','9999-12-31')")
+    payload = build_payload(conn)
+    group = only_group(payload)
+    brand = next(m for m in group["mem"] if m["t"] == "LIPITOR")
+    assert brand["other_packages"] == [
+        {"p": 23.45, "u": "EA", "ndc": "00001000102", "date": "2026-08-19"}
+    ]
+    assert (brand["ndc"], brand["p"], group["sv"], group["n"]) == ("00001000101", 20, 99, 2)
+    assert payload["meta"]["coverage"]["packages"] == 3

@@ -102,18 +102,18 @@ export const CheaperAlternatives: React.FC = () => {
     if (selecting && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
   }, [selecting]);
 
-  const identified = React.useMemo(() => {
+  const identified = React.useMemo((): Record<string, string> | undefined => {
     const id = query.trim().toUpperCase();
     if (direct || selecting) return undefined;
     if (/^\d{11}$/.test(id)) {
       if (!orange.data || !purple.data || orange.data.meta.snapshot !== purple.data.meta.snapshot)
         return undefined;
       const matches = [...products(orange.data.groups, purple.data.families)].filter(
-        ([, m]) => m.ndc === id
+        ([, m]) => m.ndc === id || m.otherPackages?.some(quote => quote.ndc === id)
       );
       if (matches.length !== 1) return undefined;
       const [[first, product]] = matches;
-      return { first, drug: product.tradeName };
+      return { first, firstNdc: id, drug: product.tradeName };
     }
     if (!isProductId(id)) return undefined;
     const product = id.startsWith('BLA')
@@ -148,6 +148,8 @@ export const CheaperAlternatives: React.FC = () => {
         <Typography variant="body2">
           {ob.coverage.groups.toLocaleString()} Orange Book groups ·{' '}
           {ob.coverage.withAcquisitionCostSaving?.toLocaleString() ?? '—'} with comparable NADAC
+          {ob.coverage.packages != null &&
+            ' · ' + ob.coverage.packages.toLocaleString() + ' surveyed packages'}
           {ob.sources && ' · FDA file ' + ob.sources.orange_book.date}
         </Typography>
       )}
@@ -155,6 +157,8 @@ export const CheaperAlternatives: React.FC = () => {
         <Typography variant="body2">
           {pb.coverage.families ?? '—'} biologic families ·{' '}
           {pb.coverage.withAcquisitionCostSaving ?? '—'} with comparable NADAC
+          {pb.coverage.packages != null &&
+            ' · ' + pb.coverage.packages.toLocaleString() + ' surveyed packages'}
           {pb.sources && ' · Purple Book ' + pb.sources.purple_book.date.slice(0, 7)}
         </Typography>
       )}

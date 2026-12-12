@@ -58,6 +58,7 @@ def check(today: date | None = None, data_dir: Path | None = None) -> list[dict]
     today = today or date.today()
     report = []
     snapshots, data = set(), {}
+    source_versions: dict[str, set[tuple[date, str]]] = {}
     for filename, (label, required) in EXTRACTS.items():
         path = (data_dir or DATA) / filename
         item = {"label": label, "file": filename, "generated": None, "days": None,
@@ -77,6 +78,8 @@ def check(today: date | None = None, data_dir: Path | None = None) -> list[dict]
             if (not meta["snapshot"] or generated > today or max(versions.values()) > generated):
                 raise ValueError("invalid date or snapshot")
             snapshots.add(meta["snapshot"])
+            for name, version in versions.items():
+                source_versions.setdefault(name, set()).add((version, meta["sources"][name]["sha256"]))
             oldest = min(versions, key=versions.get)
             days = (today - versions[oldest]).days
             item.update(generated=generated.isoformat(), days=days, stale=days >= STALE_DAYS,
@@ -89,9 +92,15 @@ def check(today: date | None = None, data_dir: Path | None = None) -> list[dict]
         for item in report:
             if item["days"] is not None:
                 item.update(stale=True, note="mixed snapshots")
-    elif not any(r["stale"] for r in report) and snapshot_id(data) not in snapshots:
-        for item in report:
-            item.update(stale=True, note="extract content changed since release")
+    elif not any(r["stale"] for r in report):
+        conflicts = {name for name, versions in source_versions.items() if len(versions) > 1}
+        if conflicts:
+            for item in report:
+                if affected := conflicts.intersection(EXTRACTS[item["file"]][1]):
+                    item.update(stale=True, note="conflicting source versions: " + ", ".join(sorted(affected)))
+        elif snapshot_id(data) not in snapshots:
+            for item in report:
+                item.update(stale=True, note="extract content changed since release")
     return report
 
 

@@ -697,3 +697,32 @@ test('freshness warnings identify the source used by the individual results', as
   assert.ok((await note.innerText()).includes('NADAC ' + meta.sources.nadac.date));
   assert.match(await note.innerText(), /acquisition costs may have changed/i);
 });
+
+test('a non-default package survives comparison, refresh, reversal and evidence download', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await go('/alternatives?drug=78206015201');
+  const selected = byRole('region', 'Selected product record');
+  await selected.or(page.getByText(/No match in the loaded indexes/)).first().waitFor();
+  assert.equal(await selected.count(), 1);
+  assert.match(await selected.innerText(), /NADAC \$3\.97363 \/ EA/);
+  assert.equal(await page.getByLabel('First package').inputValue(), '78206015201');
+  await page.getByLabel('Second product').selectOption('ANDA090060/001');
+  await page.getByLabel('Second package').selectOption('31722052690');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const result = await download(/Download evidence/);
+  assert.equal(result.first.ndc, '78206015201');
+  assert.equal(result.second.ndc, '31722052690');
+  assert.equal(result.first.acquisitionCost, 3.97363);
+  assert.ok(Math.abs(result.result.changePercent - (0.04282 / 3.97363 - 1) * 100) < 1e-6);
+  assert.ok(!JSON.stringify(result).includes('78206015202'));
+  await byRole('button', 'Swap products').click();
+  await visible(/higher than the first per EA/);
+  const swapped = await download(/Download evidence/);
+  assert.equal(swapped.first.ndc, result.second.ndc);
+  assert.equal(swapped.second.ndc, result.first.ndc);
+  await noOverflow();
+  await go('/alternatives?drug=55513071021');
+  await selected.waitFor();
+  assert.match(await selected.innerText(), /Prolia/);
+  assert.equal(await page.getByLabel('First package').inputValue(), '55513071021');
+});

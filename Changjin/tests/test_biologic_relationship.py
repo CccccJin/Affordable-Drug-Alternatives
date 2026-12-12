@@ -258,3 +258,17 @@ class TestBiologicSanityCheck:
 
         findings = check(export_path=tampered)["findings"]
         assert any("b5=False" in f for f in findings)
+
+    def test_unverified_secondary_package_is_rejected(self, tmp_path):
+        import json
+        from subst_data.biologic_sanity import check
+
+        require_sanity_inputs()
+        payload = json.loads(EXPORT_PATH.read_text(encoding="utf-8"))
+        product = next(m for g in payload["groups"] for m in g["mem"] if m["p"])
+        product["other_packages"] = [
+            {"ndc": "00000000000", "p": 10000, "u": product["u"], "date": product["date"]},
+        ]
+        path = tmp_path / "biologics.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        assert any("00000000000" in issue for issue in check(path)["findings"])

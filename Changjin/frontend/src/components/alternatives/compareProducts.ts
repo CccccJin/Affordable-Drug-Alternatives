@@ -25,6 +25,16 @@ export const products = (groups: EquivalenceGroup[], families: BiologicFamily[])
   return unique;
 };
 
+/** Keep just the chosen NDC in the exported evidence. Never substitute a missing package. */
+export const selectPackage = (product: Product | undefined, ndc: string | null): Product | undefined => {
+  if (!product) return undefined;
+  const { otherPackages, ...primary } = product;
+  if (ndc === null || ndc === primary.ndc) return primary;
+  const matching = otherPackages?.filter(entry => entry.ndc === ndc);
+  if (matching?.length !== 1) return undefined;
+  return { ...primary, ...matching[0] };
+};
+
 export type Comparison = {
   rule: 'A1' | 'A2' | 'B3' | 'A3' | 'B4' | 'B5' | 'B6' | 'U3' | null;
   /** Relationship to the named reference, recorded independently of a presentation match. */

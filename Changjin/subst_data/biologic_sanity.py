@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 
 from .nadac import NADAC_DISCLAIMER
+from .package_audit import audit_packages
 
 CACHE = Path(__file__).resolve().parent / "cache"
 DB_PATH = CACHE / "substitutability.sqlite"
@@ -38,17 +39,11 @@ def check(export_path: Path | None = None, db_path: Path | None = None) -> dict:
     try:
         source = {(r["bla_no"], r["product_no"]): r for r in conn.execute(
             "SELECT * FROM pb_product WHERE marketing_status='Rx'")}
-        packages = {r["ndc11"]: r for r in conn.execute(
-            "SELECT n.*, p.appl_no FROM nadac_acquisition_cost n "
-            "JOIN ndc_product p ON p.ndc9=n.ndc9 "
-            "JOIN ndc_package k ON k.ndc11=n.ndc11 AND k.ndc9=p.ndc9 "
-            "WHERE p.appl_no LIKE 'BLA%' AND "
-            "(SELECT note FROM build_stat WHERE section='nadac' AND metric='as_of') "
-            "BETWEEN k.starts AND k.ends")}
+        findings = audit_packages(payload["groups"], conn, payload["meta"]["coverage"].get("packages"))
     finally:
         conn.close()
 
-    findings, switches = [], []
+    switches = []
     for group in payload["groups"]:
         members = group["mem"]
         reference = group["ref"]
@@ -82,11 +77,6 @@ def check(export_path: Path | None = None, db_path: Path | None = None) -> dict:
                     expected = ("B", "B4")
             if (member["g"], member["rule"]) != expected:
                 findings.append(f"{member['t']}: expected {expected} for {key}")
-            if member["p"] is not None:
-                q = packages.get(member.get("ndc"))
-                if not q or (q["appl_no"], q["pricing_unit"], round(q["acquisition_cost"], 5),
-                             q["effective_date"]) != (member["a"], member["u"], member["p"], member["date"]):
-                    findings.append(f"{member['t']}: mismatched NDC or NADAC amount")
 
         licences = {m["b"] for m in members if m["lt"].startswith("351(k)")}
         if group["b5"] != (len(licences) > 1):

@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
-from .nadac import BRAND_CLASSES, NADAC_DISCLAIMER
+from .nadac import BRAND_CLASSES, NADAC_DISCLAIMER, package_count, package_fields
 from .grade import catalogue_payload, te_subgroups
 from .structures import base_moiety
 
@@ -66,10 +66,7 @@ def build_payload(conn) -> dict:
                 # on appl_type would pick it as the Synthroid baseline and
                 # report a 0% saving. NADAC publishes its own flag for this.
                 "b": 1 if (priced and priced["classification"] in BRAND_CLASSES) else 0,
-                "p": round(priced["acquisition_cost"], 5) if priced else None,
-                "u": priced["pricing_unit"] if priced else None,
-                "ndc": priced["ndc11"] if priced else None,
-                "date": priced["effective_date"] if priced else None,
+                **package_fields(entries),
             })
         members.sort(key=lambda m: (m["p"] is None, m["p"] or 0.0))
 
@@ -136,6 +133,7 @@ def build_payload(conn) -> dict:
             "cost_basis": "acquisition_cost",
             "coverage": {
                 "groups": len(groups),
+                "packages": package_count(groups),
                 "with_acquisition_cost_saving":
                     sum(1 for g in groups if g["sv"] is not None),
                 "members": sum(g["n"] for g in groups),

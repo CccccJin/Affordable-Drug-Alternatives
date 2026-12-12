@@ -1,4 +1,5 @@
 import { samePresentation, verifiedFollowRule } from './biologicRelationship.ts';
+import { expandPackage, type WirePackage } from './packages.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import type {
   BiologicFamily,
@@ -18,6 +19,7 @@ import type {
 
 // --- wire format -----------------------------------------------------------
 interface WireMember {
+  other_packages?: WirePackage[];
   b: string; a: string; t: string; m: string; lt: string;
   g: BiologicMember['grade']; rule: string;
   no?: string; date?: string; ndc?: string; device?: string;
@@ -38,6 +40,7 @@ interface WirePayload {
     purple_book: string; generated: string;
     cost_basis: string;
     coverage: {
+      packages?: number;
       families: number; members: number;
       with_acquisition_cost_saving: number;
     };
@@ -52,6 +55,7 @@ const expandMember = (m: WireMember): BiologicMember => ({
   productNumber: m.no,
   ndc: m.ndc,
   effectiveDate: m.date,
+  otherPackages: m.other_packages?.map(expandPackage),
   device: m.device,
   tradeName: m.t,
   applicant: m.m,
@@ -116,6 +120,7 @@ const expandMeta = (m: WirePayload['meta']): BiologicsMeta => ({
   coverage: {
     families: m.coverage.families,
     members: m.coverage.members,
+    packages: m.coverage.packages,
     withAcquisitionCostSaving: m.coverage.with_acquisition_cost_saving,
   },
 });

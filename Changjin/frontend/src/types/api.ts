@@ -112,7 +112,16 @@ export interface ReleaseInfo {
   costDisclaimer?: string;
 }
 
+export interface NadacPackage {
+  ndc: string;
+  effectiveDate: string;
+  acquisitionCost: number;
+  pricingUnit: string;
+}
+
 export interface ProductEvidence {
+  /** Other verified NDCs for this specific application and product number. */
+  otherPackages?: NadacPackage[];
   productNumber?: string;
   ndc?: string | null;
   effectiveDate?: string | null;
@@ -165,6 +174,7 @@ export interface SubstitutabilityMeta extends ReleaseInfo {
     // assets are unhashed, so that payload can arrive beside this code; the
     // type says so, and the compiler makes every reader handle it.
     withAcquisitionCostSaving?: number;
+    packages?: number;
     members: number;
   };
 }
@@ -251,6 +261,7 @@ export interface BiologicsMeta extends ReleaseInfo {
     families: number;
     members: number;
     withAcquisitionCostSaving?: number;
+    packages?: number;
   };
 }
 

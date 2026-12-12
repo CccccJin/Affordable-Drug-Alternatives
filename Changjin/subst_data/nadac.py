@@ -185,6 +185,26 @@ def mg_per_pricing_unit(strength: str | None, pricing_unit: str) -> float | None
     return amount_mg / den_amount
 
 
+def package_fields(quotes) -> dict:
+    """Keep the lowest NADAC on the product and preserve every other verified NDC."""
+    def record(row):
+        return {"p": round(row["acquisition_cost"], 5), "u": row["pricing_unit"],
+                "ndc": row["ndc11"], "date": row["effective_date"]}
+
+    if not quotes:
+        return {"p": None, "u": None, "ndc": None, "date": None}
+    result = record(quotes[0])
+    if len(quotes) > 1:
+        result["other_packages"] = [record(row) for row in quotes[1:]]
+    return result
+
+
+def package_count(groups) -> int:
+    """An Orange Book product may occur in several TE subgroups."""
+    return len({quote["ndc"] for group in groups for member in group["mem"]
+                for quote in (member, *member.get("other_packages", ())) if quote["ndc"]})
+
+
 def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     """Load each NDC's newest acquisition cost; return build stats."""
     from .ndcutil import normalize_ndc9
@@ -193,6 +213,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     conn.executescript(SCHEMA)
 
     latest: dict[str, tuple] = {}
+    ambiguous: set[str] = set()
     as_of = None
 
     @lru_cache(maxsize=2048)
@@ -208,6 +229,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 survey = parse_date(r["As of Date"])
                 if as_of is None or survey > as_of:
                     latest.clear()
+                    ambiguous.clear()
                     as_of = survey
                 if survey < as_of:
                     continue
@@ -225,7 +247,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 bad_price += 1
                 continue
             prev = latest.get(ndc11)
-            if prev is not None and prev[0] >= eff:
+            if prev is not None and prev[0] > eff:
                 continue
             try:
                 gen_price = float(r.get("Corresponding Generic Drug NADAC Per Unit") or "")
@@ -233,7 +255,7 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 gen_price = None
             if gen_price is not None and (not math.isfinite(gen_price) or gen_price <= 0):
                 gen_price = None
-            latest[ndc11] = (
+            entry = (
                 eff, ndc11, normalize_ndc9(ndc11), (r.get("NDC Description") or "").strip(),
                 price, (r.get("Pricing Unit") or "").strip().upper(),
                 eff.date().isoformat(),
@@ -241,6 +263,17 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
                 1 if (r.get("OTC") or "").strip().upper() == "Y" else 0,
                 (r.get("Explanation Code") or "").strip(), gen_price,
             )
+            if prev is not None and prev[0] == eff:
+                if prev != entry:
+                    ambiguous.add(ndc11)
+                continue
+            ambiguous.discard(ndc11)
+            latest[ndc11] = entry
+
+    # A conflict at the latest effective date cannot be resolved by row order
+    # or by falling back to an older amount.
+    for ndc11 in ambiguous:
+        del latest[ndc11]
 
     conn.executemany(
         "INSERT OR REPLACE INTO nadac_acquisition_cost VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -249,6 +282,8 @@ def load(conn: sqlite3.Connection, path: Path | None = None) -> list[tuple]:
     dates = [v[0] for v in latest.values()]
     stats = [
         ("nadac", "rows_read", float(rows_read), None, path.name),
+        ("nadac", "ambiguous_packages", float(len(ambiguous)), float(rows_read),
+         "conflicting rows on the latest effective date"),
         ("nadac", "as_of", 0.0, None, as_of.date().isoformat() if as_of else ""),
         ("nadac", "distinct_ndc11", float(len(latest)), float(rows_read),
          "newest effective date kept per NDC"),

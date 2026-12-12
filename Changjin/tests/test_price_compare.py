@@ -319,3 +319,27 @@ def test_a_multicode_anchor_does_not_authorise_a_cross_subgroup_difference(tmp_p
         conn.execute("UPDATE nadac_acquisition_cost SET classification='B' WHERE ndc9='000000004'")
         conn.execute("DELETE FROM nadac_acquisition_cost WHERE ndc9='000000002'")
     assert pc.compare("2").originator is None
+
+def test_conflicting_same_day_quotes_never_depend_on_csv_order(tmp_path):
+    from subst_data.nadac import load
+
+    lines = [
+        "12345000101,1,11/04/2026,11/11/2026,EA",
+        "12345000101,2,11/04/2026,11/11/2026,EA",
+        "12345000101,9,10/28/2026,11/11/2026,EA",
+        "12345000202,7,11/04/2026,11/11/2026,ML",
+        "12345000202,7,11/04/2026,11/11/2026,ML",
+        "12345000303,1,10/28/2026,11/11/2026,EA",
+        "12345000303,3,10/28/2026,11/11/2026,ML",
+        "12345000303,4,11/04/2026,11/11/2026,EA",
+    ]
+    for sequence in (lines, reversed(lines)):
+        path = tmp_path / "quotes.csv"
+        path.write_text("NDC,NADAC Per Unit,Effective Date,As of Date,Pricing Unit\n"
+                        + "\n".join(sequence) + "\n")
+        with sqlite3.connect(":memory:") as conn:
+            stats = load(conn, path)
+            assert conn.execute("SELECT ndc11,acquisition_cost FROM nadac_acquisition_cost "
+                                "ORDER BY ndc11").fetchall() == [
+                ("12345000202", 7.0), ("12345000303", 4.0)]
+            assert any(key == "ambiguous_packages" and count == 1 for _, key, count, _, _ in stats)

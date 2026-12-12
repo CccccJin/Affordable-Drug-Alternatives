@@ -28,7 +28,7 @@ import type {
 import { downloadFile } from '../../services/export/download';
 import nadac from '../../data/nadac.json' with { type: 'json' };
 import { productId } from '../substitutability/groups';
-import { compareProducts, products, type Product } from './compareProducts';
+import { compareProducts, products, selectPackage, type Product } from './compareProducts';
 
 interface Props {
   groups: EquivalenceGroup[];
@@ -175,6 +175,51 @@ const ProductSelect = ({
   </TextField>
 );
 
+interface Selection {
+  first: string;
+  second?: string;
+  firstNdc?: string | null;
+  secondNdc?: string | null;
+  drug?: string;
+}
+
+function PackageSelect({
+  label,
+  product,
+  ndc,
+  onChange,
+}: {
+  label: string;
+  product?: Product;
+  ndc: string | null;
+  onChange: (ndc: string) => void;
+}) {
+  if (!product?.ndc) return null;
+  const quotes = [product, ...(product.otherPackages ?? [])];
+  const missing = ndc !== null && !quotes.some(quote => quote.ndc === ndc);
+  if (quotes.length === 1 && !missing) return null;
+  return (
+    <TextField
+      select
+      fullWidth
+      size="small"
+      label={label}
+      value={missing ? '' : (ndc ?? product.ndc)}
+      onChange={event => onChange(event.target.value)}
+      slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+      sx={{ minWidth: 0 }}
+    >
+      {missing && <option value="">Choose a verified package</option>}
+      {quotes.map(item => (
+        <option key={item.ndc} value={item.ndc ?? ''}>
+          {item.ndc} · NADAC ${item.acquisitionCost?.toFixed(5)} / {item.pricingUnit} ·{' '}
+          {item.effectiveDate}
+        </option>
+      ))}
+    </TextField>
+  );
+}
+
 export const ProductComparison = ({ groups, families, orange, purple }: Props) => {
   const [params, setParams] = useSearchParams();
   const [copy, setCopy] = React.useState('');
@@ -183,7 +228,10 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   const second = params.get('second') ?? '';
   const outdated = !!(first || second) && params.get('snapshot') !== snapshot;
   const choices = products(groups, families);
-  const a = !outdated ? choices.get(first) : undefined;
+  const firstNdc = params.get('firstNdc');
+  const secondNdc = params.get('secondNdc');
+  const firstProduct = !outdated ? choices.get(first) : undefined;
+  const a = selectPackage(firstProduct, firstNdc);
   const others = !a
     ? new Map<string, Product>()
     : 'teCode' in a
@@ -195,21 +243,46 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   for (const [id, product] of others) {
     if (product.applicationNumber === a?.applicationNumber) others.delete(id);
   }
-  const b = others.get(second);
+  const secondProduct = others.get(second);
+  const b = selectPackage(secondProduct, secondNdc);
   const result = a && b && compareProducts(a, b);
+  const packageMismatch = (firstProduct && !a) || (secondProduct && !b);
   const change = result?.changePercent;
   const meta = a && 'teCode' in a ? orange?.meta : purple?.meta;
   const ruleMeaning = result?.rule ? (meta?.rules?.[result.rule]?.meaning ?? null) : null;
-  const select = (left: string, right = '', drug = params.get('drug') ?? '') => {
-    const next = new URLSearchParams({ drug });
-    if (left && snapshot) {
-      next.set('first', left);
-      if (right) next.set('second', right);
+  const select = (selection: Selection) => {
+    const next = new URLSearchParams({ drug: selection.drug ?? params.get('drug') ?? '' });
+    if (selection.first && snapshot) {
+      next.set('first', selection.first);
+      if (selection.firstNdc) next.set('firstNdc', selection.firstNdc);
+      if (selection.second) {
+        next.set('second', selection.second);
+        if (selection.secondNdc) next.set('secondNdc', selection.secondNdc);
+      }
       next.set('snapshot', snapshot);
     }
     setCopy('');
     setParams(next);
   };
+  const packages =
+    packageMismatch ||
+    firstProduct?.otherPackages?.length ||
+    secondProduct?.otherPackages?.length ? (
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+        <PackageSelect
+          label="First package"
+          product={firstProduct}
+          ndc={firstNdc}
+          onChange={ndc => select({ first, second, firstNdc: ndc, secondNdc })}
+        />
+        <PackageSelect
+          label="Second package"
+          product={secondProduct}
+          ndc={secondNdc}
+          onChange={ndc => select({ first, second, firstNdc, secondNdc: ndc })}
+        />
+      </Stack>
+    ) : null;
   const save = () => {
     if (!result || !a || !b || !meta) return;
     const evidence = {
@@ -262,6 +335,11 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
               This link refers to a different snapshot. Select products again to review current
               records.
             </Alert>
+          ) : packageMismatch ? (
+            <Alert severity="warning">
+              A package does not belong to the selected product. Choose a verified package or
+              reselect the product.
+            </Alert>
           ) : (
             ((first && !a) || (second && !b)) && (
               <Alert severity="warning">A selected product was not found in these records.</Alert>
@@ -272,16 +350,17 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
               label="First product"
               options={choices}
               value={a ? first : ''}
-              onChange={id => select(id)}
+              onChange={id => select({ first: id })}
             />
             <ProductSelect
               label="Second product"
               options={others}
               value={b ? second : ''}
-              onChange={id => select(first, id)}
+              onChange={id => select({ first, firstNdc, second: id })}
             />
           </Stack>
           {a && !b && <ProductRecord product={a} />}
+          {!result && packages}
           {a && b && result && (
             <>
               <Alert
@@ -313,10 +392,19 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
                 size="small"
                 startIcon={<SwapHorizIcon />}
                 sx={{ alignSelf: 'flex-start' }}
-                onClick={() => select(second, first, choices.has(second) ? undefined : b.tradeName)}
+                onClick={() =>
+                  select({
+                    first: second,
+                    second: first,
+                    firstNdc: secondNdc,
+                    secondNdc: firstNdc,
+                    drug: choices.has(second) ? undefined : b.tradeName,
+                  })
+                }
               >
                 Swap products
               </Button>
+              {packages}
               <ComparisonTable a={a} b={b} />
               <Typography variant="caption" color="text.secondary">
                 {'teCode' in a ? (

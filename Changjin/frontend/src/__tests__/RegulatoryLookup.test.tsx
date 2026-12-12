@@ -16,7 +16,8 @@ const drug = {
     code: 'AB1', rule: 'A1',
     mem: [
       { a: 'NDA001222', no: '003', t: 'BRAND', m: 'X', te: 'AB1', b: 1, p: 1, u: 'EA',
-        ndc: '00001000101', date: '2026-11-22' },
+        ndc: '00001000101', date: '2026-11-22',
+        other_packages: [{ ndc: '00001000102', p: 2, u: 'EA', date: '2026-11-20' }] },
       { a: 'ANDA100012', no: '001', t: 'GENERIC', m: 'Y', te: 'AB1', b: 0, p: 1.22, u: 'EA',
         ndc: '00002000101', date: '2026-11-22' },
     ] }],
@@ -136,4 +137,29 @@ it('can swap the selected products and reverses the comparison basis exactly onc
   expect(screen.getByLabelText('First product')).toHaveValue('ANDA100012/001');
   expect(screen.getByLabelText('Second product')).toHaveValue('NDA001222/003');
   expect(screen.queryByText(/higher than the first/i)).not.toBeInTheDocument();
+});
+
+it('keeps the selected NDC and its amount when a second product is chosen and the pair is swapped', async () => {
+  show('/alternatives?drug=brand&first=NDA001222%2F003&firstNdc=00001000102&snapshot=fixture123');
+  const record = await screen.findByRole('region', { name: 'Selected product record' });
+  expect(record).toHaveTextContent('00001000102');
+  expect(record).toHaveTextContent('$2.00000');
+  expect(record).toHaveTextContent('2026-11-20');
+  fireEvent.change(screen.getByLabelText('Second product'), { target: { value: 'ANDA100012/001' } });
+  expect(await screen.findByText(/39.0% lower than the first/i)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Swap products' }));
+  expect(await screen.findByText(/63.9% higher than the first/i)).toBeVisible();
+  expect(screen.getByLabelText('Second package')).toHaveValue('00001000102');
+  fireEvent.change(screen.getByLabelText('Second package'), { target: { value: '00001000101' } });
+  expect(await screen.findByText(/18.0% lower than the first/i)).toBeVisible();
+});
+
+it('rejects an NDC belonging to the other product without silently selecting the default NDC', async () => {
+  show('/alternatives?drug=brand&first=NDA001222%2F003&firstNdc=00002000101&second=ANDA100012%2F001&snapshot=fixture123');
+  expect(await screen.findByText(/package does not belong to the selected product/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /download evidence/i })).toBeNull();
+  expect(screen.queryByRole('table', { name: 'Selected products' })).toBeNull();
+  expect(screen.getByLabelText('First package')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('First package'), { target: { value: '00001000102' } });
+  expect(await screen.findByText(/39.0% lower than the first/i)).toBeVisible();
 });

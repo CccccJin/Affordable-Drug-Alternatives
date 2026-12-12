@@ -3,8 +3,8 @@
 // extracts and code to reproduce the historical measurements.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { switchPair } from '../../Changjin/frontend/src/components/substitutability/groups.ts'
-import { compareProducts, products } from '../../Changjin/frontend/src/components/alternatives/compareProducts.ts'
+import { isProductId, productId, switchPair } from '../../Changjin/frontend/src/components/substitutability/groups.ts'
+import { compareProducts, products, selectPackage } from '../../Changjin/frontend/src/components/alternatives/compareProducts.ts'
 import { loadSubstitutability, lookupGroups } from '../../Changjin/frontend/src/services/api/substitutabilityApi.ts'
 import { loadBiologics, lookupBiologics } from '../../Changjin/frontend/src/services/api/biologicsApi.ts'
 import { loadAtcClasses, lookupAtcClasses } from '../../Changjin/frontend/src/services/api/atcApi.ts'
@@ -83,6 +83,49 @@ console.log('Purple Book', {
   pairs: pb.families.reduce((n, f) => n + f.savings.length, 0),
 })
 
+// Read the raw export independently of the TypeScript expansion. Every displayed
+// product must be reachable and its selected evidence must contain just one NDC.
+const variants = new Map()
+const owners = new Map()
+for (const [file, index, lookup, coverage] of [
+  ['substitutability.json', products(ob.groups, []), name => lookupGroups(ob, name), ob.meta.coverage],
+  ['biologics.json', products([], pb.families), name => lookupBiologics(pb, name), pb.meta.coverage],
+]) {
+  const hits = new Map()
+  const count = owners.size
+  let quoted = 0
+  const raw = await json(file)
+  for (const group of raw.groups) for (const row of group.mem) {
+    const id = row.a + '/' + row.no
+    assert.ok(isProductId(id) && index.has(id), id)
+    if (!hits.has(row.t)) hits.set(row.t, new Set(lookup(row.t).flatMap(g => g.members.map(productId))))
+    assert.ok(hits.get(row.t).has(id), id + ' missing from ' + row.t)
+    const product = index.get(id)
+    const quotes = [row, ...(row.other_packages ?? [])]
+    assert.equal(quotes.length, (product.otherPackages?.length ?? 0) + 1)
+    const selected = quotes.map(q => {
+      const result = selectPackage(product, q.ndc ?? null)
+      assert.equal(productId(result), id)
+      assert.ok(!('otherPackages' in result))
+      assert.deepEqual([result.ndc ?? null, result.acquisitionCost, result.pricingUnit, result.effectiveDate ?? null],
+        [q.ndc ?? null, q.p, q.u, q.date ?? null])
+      if (q.p !== null) {
+        assert.match(q.ndc, /^[0-9]{11}$/)
+        assert.ok(q.p >= row.p && row.p > 0 && q.u === row.u && q.date)
+        assert.equal(owners.get(q.ndc) ?? id, id)
+        owners.set(q.ndc, id)
+      }
+      return result
+    })
+    if (variants.has(id)) assert.deepEqual(variants.get(id), selected)
+    else if (row.p !== null) quoted++
+    variants.set(id, selected)
+    assert.equal(selectPackage(product, 'invalid'), undefined)
+  }
+  assert.equal(owners.size - count, coverage.packages)
+  console.log(file, { products: index.size, quoted, packages: coverage.packages })
+}
+
 // Include pairs in separate TE subgroups that a group-only check would miss.
 const buckets = new Map()
 for (const p of products(ob.groups, []).values()) {
@@ -91,19 +134,31 @@ for (const p of products(ob.groups, []).values()) {
   buckets.get(key).push(p)
 }
 const pairs = { A1: 0, A2: 0, B3: 0, A3: 0, B4: 0, B5: 0, B6: 0, U3: 0 }
-const checkPair = (a, b, rule) => {
+let combinations = 0, changes = 0
+const checkQuotes = (a, b, rule) => {
   const comparison = compareProducts(a, b)
   assert.equal(comparison.rule, rule, [a.applicationNumber, b.applicationNumber].join(' / '))
   assert.ok((a.teCode ? ob : pb).meta.rules[rule].meaning)
-  pairs[rule]++
+  combinations++
   if (['B3', 'B5', 'B6', 'U3'].includes(rule) || !a.acquisitionCost || !b.acquisitionCost
       || !a.pricingUnit || a.pricingUnit !== b.pricingUnit || a.ndc === b.ndc) {
     assert.equal(comparison.changePercent, null)
   } else {
+    changes++
     assert.ok(Number.isFinite(comparison.changePercent))
     assert.ok(Math.abs((b.acquisitionCost / a.acquisitionCost - 1) * 100 - comparison.changePercent) < 1e-7)
   }
   return comparison
+}
+const checkPair = (a, b, rule) => {
+  pairs[rule]++
+  let first
+  for (const left of variants.get(productId(a))) for (const right of variants.get(productId(b))) {
+    const result = checkQuotes(left, right, rule)
+    first ??= result
+    assert.equal(result.licenseRule, first.licenseRule)
+  }
+  return first
 }
 for (const rows of buckets.values()) {
   for (const [i, a] of rows.entries()) for (const b of rows.slice(i + 1)) {
@@ -134,6 +189,7 @@ for (const f of pb.families) {
   }
 }
 console.log('Distinct application pairs by rule', pairs)
+console.log('Comparisons across package choices, including unquoted products', { combinations, changes })
 
 const ingredients = new Set(ob.groups.map(g => g.ingredient))
 const reachable = new Set([...ingredients].flatMap(n => lookupAtcClasses(atc, n).map(c => c.code)))
@@ -159,9 +215,20 @@ for (const [i, compound] of compounds.entries()) {
   const fp = k => bits.subarray(k * width, (k + 1) * width)
   if (!fp(i).equals(fp(j))) differentFingerprint++
 }
+// A ChEMBL preferred-name link is a navigation affordance, never evidence by itself.
+const exactHits = (data, lookup) => {
+  let count = 0
+  for (const c of compounds) {
+    const key = (c.n ?? '').trim().toUpperCase().replace(/\s+/g, ' ')
+    const present = Object.hasOwn(data.nameIndex, key)
+    assert.equal(lookup(data, c.n).length > 0, present, key)
+    if (present) count++
+  }
+  return count
+}
 console.log('ChEMBL', {records: compounds.length, foldedKeysWithCollisions: collisions.size,
-  differentFingerprint, orangeNameHits: compounds.filter(c => lookupGroups(ob, c.n).length).length,
-  purpleNameHits: compounds.filter(c => lookupBiologics(pb, c.n).length).length})
+  differentFingerprint, orangeNameHits: exactHits(ob, lookupGroups),
+  purpleNameHits: exactHits(pb, lookupBiologics)})
 
 // Synthetic, positive-only search exercise. A single group can still contain
 // many products. These counts measure navigation, never clinical validity.

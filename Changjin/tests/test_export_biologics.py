@@ -232,3 +232,17 @@ def test_meta_declares_the_cost_basis_and_the_qualified_coverage_name(conn):
     cov = meta["coverage"]
     assert "with_acquisition_cost_saving" in cov
     assert "with_savings" not in cov
+
+def test_biologic_export_retains_all_verified_packages_of_one_presentation(conn):
+    conn.execute("INSERT INTO nadac_acquisition_cost VALUES (?,?,?,?,?,?,?)",
+                 ("000020001", 599.12, "EA", "B-BIO", "00002000105",
+                  "Simlandi 40 MG/0.8 ML SYRINGE", "2026-09-20"))
+    conn.execute("INSERT INTO ndc_package VALUES ('00002000105','000020001','2026-09-01','9999-12-31')")
+    payload = build_payload(conn)
+    group = only_group(payload)
+    follow = next(m for m in group["mem"] if m["t"] == "Simlandi")
+    assert follow["other_packages"] == [
+        {"ndc": "00002000105", "date": "2026-09-20", "u": "EA", "p": 599.12}
+    ]
+    assert group["sav"][0]["tn"] == "00002000101"
+    assert payload["meta"]["coverage"]["packages"] == 5

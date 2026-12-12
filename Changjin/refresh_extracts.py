@@ -19,6 +19,7 @@ from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from subst_data.package_audit import audit_packages
 from check_data_freshness import DATA, EXTRACTS, check, snapshot_id
 from subst_data import (biologic_sanity, build_db, export_atc_classes, export_biologics,
                         export_frontend, ingredient_atc, nadac, rxnav, sources, structures)
@@ -27,18 +28,12 @@ CACHE = build_db.CACHE
 RX_CACHE = "rxnav_atc.sqlite"
 
 
-def audit_ob(groups, conn=None):
+def audit_ob(groups, conn=None, *, expected_count=None):
     """Independently check every member and recompute differences from the wire format."""
-    issues = []
+    issues = audit_packages(groups, conn, expected_count)
     if conn is not None:
         rows = {(r["appl_no"], r["product_no"]): r for r in conn.execute(
             "SELECT * FROM ob_product WHERE mkt_type='RX'")}
-        packages = {r["ndc11"]: r for r in conn.execute(
-            "SELECT n.*,p.appl_no FROM nadac_acquisition_cost n "
-            "JOIN ndc_product p ON p.ndc9=n.ndc9 "
-            "JOIN ndc_package k ON k.ndc11=n.ndc11 AND k.ndc9=p.ndc9 "
-            "WHERE (SELECT note FROM build_stat WHERE section='nadac' AND metric='as_of') "
-            "BETWEEN k.starts AND k.ends")}
     for g in groups:
         members, code = g["mem"], g["code"]
         key = f"{g['i']} {g['s']} {code}"
@@ -57,16 +52,6 @@ def audit_ob(groups, conn=None):
                              r["trade_name"], r["te_code"]) != (
                         g["i"], g["df"], g["r"], g["s"], m["t"], m["te"]):
                     issues.append(f"{key} {product} conflicts with FDA")
-            if m["p"] is None:
-                continue
-            if not (m["date"] and m["ndc"] and m["u"] and m["p"] > 0):
-                issues.append(f"{key} {product} incomplete cost evidence")
-            if conn is not None:
-                q = packages.get(m["ndc"])
-                if not q or (q["appl_no"], q["pricing_unit"], q["effective_date"],
-                             round(q["acquisition_cost"], 5), q["classification"] != "G") != (
-                        m["a"], m["u"], m["date"], m["p"], bool(m["b"])):
-                    issues.append(f"{key} {product} conflicts with NADAC")
         if g["sv"] is None:
             continue
         priced = [m for m in members if m["p"] is not None and m["u"] == g["su"]]
@@ -151,7 +136,7 @@ def _prepare(root, stage, offline):
         conn.row_factory = sqlite3.Row
         orange = export_frontend.build_payload(conn)
         purple = export_biologics.build_payload(conn)
-        issues = audit_ob(orange["groups"], conn)
+        issues = audit_ob(orange["groups"], conn, expected_count=orange["meta"]["coverage"]["packages"])
     data = {"substitutability.json": orange, "biologics.json": purple, "atc_classes.json": payload}
     for name, item in data.items():
         if not item["groups"]:

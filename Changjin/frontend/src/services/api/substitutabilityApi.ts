@@ -1,3 +1,4 @@
+import { expandPackage, type WirePackage } from './packages.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import { switchPair } from '../../components/substitutability/groups.ts';
 import type {
@@ -21,6 +22,7 @@ import type {
 // --- wire format -----------------------------------------------------------
 // Short keys are an payload optimisation and must not leak past this module.
 interface WireMember {
+  other_packages?: WirePackage[];
   a: string; t: string; m: string; te: string;
   no?: string; ndc?: string | null; date?: string | null;
   b: 0 | 1; p: number | null; u: string | null;
@@ -35,6 +37,7 @@ interface WirePayload {
     orange_book: string; nadac_week: string; openfda_ndc: string;
     generated: string; cost_disclaimer: string; cost_basis: string;
     coverage: {
+      packages?: number;
       groups: number;
       with_acquisition_cost_saving: number; members: number;
     };
@@ -48,6 +51,7 @@ const expandMember = (m: WireMember): PricedMember => ({
   productNumber: m.no,
   ndc: m.ndc,
   effectiveDate: m.date,
+  otherPackages: m.other_packages?.map(expandPackage),
   tradeName: m.t,
   applicant: m.m,
   teCode: m.te,
@@ -80,6 +84,7 @@ const expandMeta = (m: WirePayload['meta']): SubstitutabilityMeta => ({
     groups: m.coverage.groups,
     withAcquisitionCostSaving: m.coverage.with_acquisition_cost_saving,
     members: m.coverage.members,
+    packages: m.coverage.packages,
   },
 });
 

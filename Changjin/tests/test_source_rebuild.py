@@ -90,3 +90,25 @@ def test_release_replay_refuses_a_partial_rxnav_cache(tmp_path):
     with pytest.raises(ValueError, match="missing"):
         class_names(["C10AA"], backend=release)
     release.cache.conn.close()
+
+def test_release_checks_the_whole_package_set_not_only_the_lowest_amount():
+    from refresh_extracts import audit_ob
+
+    brand = dict(a="NDA123456", no="001", t="BRAND", te="AB", p=8, b=1, u="EA",
+                 ndc="00001000101", date="2026-12-01")
+    generic = dict(a="ANDA123457", no="001", t="OTHER", te="AB", p=1, b=0, u="EA",
+                   ndc="00002000101", date="2026-11-25")
+    extra = dict(ndc="00001000102", date="2026-12-01", p=9, u="EA")
+
+    def findings(**override):
+        member = {**brand, "other_packages": [{**extra, **override}]}
+        return audit_ob([dict(i="INGREDIENT", df="TABLET", r="ORAL", s="20MG", rule="A1",
+                              code="AB", mem=[member, generic], n=2, sv=87.5, su="EA")])
+
+    assert not findings()
+    assert findings(ndc=generic["ndc"])
+    assert findings(ndc=brand["ndc"])
+    assert findings(ndc="1234")
+    assert findings(date="2026-02-31")
+    assert findings(p=7)
+    assert findings(u="ML")

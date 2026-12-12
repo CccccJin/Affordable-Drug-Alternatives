@@ -14,7 +14,7 @@ import sqlite3
 from collections import defaultdict
 
 from .grade import biologic_relationship, catalogue_payload, reference_key
-from .nadac import NADAC_DISCLAIMER, PACKAGE_JOIN
+from .nadac import NADAC_DISCLAIMER, PACKAGE_JOIN, package_count, package_fields
 from datetime import date
 from pathlib import Path
 
@@ -65,19 +65,19 @@ def _acquisition_costs(conn, products):
     by_application = defaultdict(list)
     for row in products:
         by_application[row["appl_no"]].append(row)
-    out = {}
+    out = defaultdict(list)
     for quote in conn.execute(
         "SELECT np.appl_no, np.brand_name, np.route, np.dosage_form, np.active_ingredients, "
         "n.ndc11, n.effective_date, n.description, n.acquisition_cost, n.pricing_unit "
         "FROM ndc_product np JOIN nadac_acquisition_cost n ON n.ndc9 = np.ndc9 " + PACKAGE_JOIN +
-        "WHERE np.appl_no LIKE 'BLA%' AND n.acquisition_cost > 0 "
+        "WHERE np.appl_no LIKE 'BLA%' AND n.acquisition_cost > 0 AND n.effective_date IS NOT NULL "
         "ORDER BY n.acquisition_cost, n.ndc11"
     ):
         matches = [p for p in by_application[quote["appl_no"]] if _matches(p, quote)]
         if len(matches) == 1:
             p = matches[0]
-            out.setdefault((p["appl_no"], p["product_no"]), quote)
-    return out
+            out[(p["appl_no"], p["product_no"])].append(quote)
+    return {key: rows for key, rows in out.items() if len({q["pricing_unit"] for q in rows}) == 1}
 
 
 def _grade_against_reference(row, reference) -> tuple[str, str]:
@@ -114,16 +114,13 @@ def build_payload(conn) -> dict:
         key = reference_key(row)
         if not key:
             continue
-        quote = quotes.get((row["appl_no"], row["product_no"]))
+        entries = quotes.get((row["appl_no"], row["product_no"]))
         families[key].append({
             "row": row, "b": row["bla_no"], "a": row["appl_no"], "no": row["product_no"],
             "t": row["proprietary_name"], "m": row["applicant"], "lt": row["license_type"],
             "r": row["route"], "df": row["dosage_form"], "s": row["strength"],
             "device": row["presentation"],
-            "p": round(quote["acquisition_cost"], 5) if quote else None,
-            "u": quote["pricing_unit"] if quote else None,
-            "ndc": quote["ndc11"] if quote else None,
-            "date": quote["effective_date"] if quote else None,
+            **package_fields(entries),
             "ref": row["ref_proprietary_name"] or None,
         })
 
@@ -211,6 +208,7 @@ def build_payload(conn) -> dict:
                 # Class; the three counts describe different memberships and
                 # may not be added together (`CONTEXT.md`).
                 "families": len(groups),
+                "packages": package_count(groups),
                 "members": sum(g["n"] for g in groups),
                 "with_acquisition_cost_saving":
                     sum(1 for g in groups if g["sav"]),
