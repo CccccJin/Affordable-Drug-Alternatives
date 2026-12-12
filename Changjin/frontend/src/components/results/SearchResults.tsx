@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -22,10 +22,9 @@ import { LoadBoundary, SectionUnavailable } from '../common/LoadBoundary';
 import { ResultsList } from './ResultsList';
 import { SimilarityCaveat } from './SimilarityCaveat';
 import { CompoundDetails } from './CompoundDetails';
-/** Behind the Analytics tab, and the rest of this page's recharts weight. */
-const AnalyticsDashboard = lazy(() =>
-  import('../charts/AnalyticsDashboard').then(m => ({ default: m.AnalyticsDashboard }))
-);
+import { deferredView } from '../common/deferredView';
+import { pages } from '../../pageImports';
+import { pages as retry } from '../../pageImports?retry';
 import { useQuery } from '@tanstack/react-query';
 import { appliedFilters } from '../../services/search/propertyFilters';
 import {
@@ -41,6 +40,12 @@ import { AmbiguousCompoundName } from '../../services/api/staticSearchApi';
 import { useSubstitutabilitySummaries } from '../../hooks/useSubstitutabilitySummaries';
 import { useDescriptors } from '../../hooks/useDescriptors';
 import { monoStack } from '../../styles/theme';
+
+const AnalyticsDashboard = deferredView(pages.analytics, retry.analytics,
+  <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+    <CircularProgress size={24} aria-label="Loading analytics" />
+  </Box>
+);
 
 export const SearchResults: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -324,28 +329,19 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
               setCurrentPage(1);
             }}
           />
+        ) : visibleResults?.count ? (
+          <LoadBoundary fallback={
+            <SectionUnavailable>
+              Analytics could not load. Your filtered results remain in the Compounds tab.
+              Return here to try again.
+            </SectionUnavailable>
+          }>
+            <AnalyticsDashboard compounds={visibleResults.results} />
+          </LoadBoundary>
         ) : (
-          <Suspense
-            fallback={
-              <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-                <CircularProgress size={24} aria-label="Loading analytics" />
-              </Box>
-            }
-          >
-            {visibleResults?.count ? (
-              <LoadBoundary fallback={
-                <SectionUnavailable>
-                  Analytics could not load. The Compounds tab still has your filtered results.
-                </SectionUnavailable>
-              }>
-                <AnalyticsDashboard compounds={visibleResults.results} />
-              </LoadBoundary>
-            ) : (
-              <Alert severity="info">
-                No matches in these results. Clear a filter to view analytics.
-              </Alert>
-            )}
-          </Suspense>
+          <Alert severity="info">
+            No matches in these results. Clear a filter to view analytics.
+          </Alert>
         )}
       </Box>
 

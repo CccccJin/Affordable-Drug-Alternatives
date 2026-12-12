@@ -2772,3 +2772,26 @@ test('slow structure drawings identify their compounds while the list remains us
   await byRole('img', 'Chemical structure of VAZALORE').waitFor();
   assert.equal(await page.getByRole('progressbar').count(), 0);
 });
+
+test('reopening Analytics after an outage restores the exact filtered set without reloading', async () => {
+  let tries = 0;
+  await page.route(/\/assets\/AnalyticsDashboard-[^/]+\.js(?:\?|$)/, route => ++tries === 1
+    ? route.fulfill({ status: 503, body: 'unavailable' }) : route.continue());
+  await go('/results?query=Aspirin&type=name');
+  await byRole('textbox', /Filter these results/).fill('VAZALORE');
+  const compounds = byRole('tab', 'Compounds (1)');
+  await compounds.waitFor();
+  const analytics = byRole('tab', 'Analytics');
+  await analytics.click();
+  await visible(/Analytics could not load/);
+  await compounds.click();
+  await visible('CHEMBL25');
+  await analytics.click();
+  await byRole('heading', 'Analytics Dashboard').or(page.getByText(/Analytics could not load/)).waitFor();
+  assert.equal(await byRole('heading', 'Analytics Dashboard').count(), 1);
+  assert.equal(tries, 2);
+  await byRole('button', /Cluster \d+.*1 compound/).click();
+  assert.match(await byRole('list', /Members of cluster/).innerText(), /CHEMBL25\b/);
+  await compounds.click();
+  assert.equal(await byRole('textbox', /Filter these results/).inputValue(), 'VAZALORE');
+});
