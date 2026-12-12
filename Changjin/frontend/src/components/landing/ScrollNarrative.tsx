@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMediaQuery } from '@mui/material';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
+import { toggleMotion, useMotionPreference } from '../../hooks/useMotionPreference';
 import { DrugSearch } from './DrugSearch';
 import aspirinImage from '../../assets/aspirin.svg';
 import './narrative.css';
@@ -52,18 +53,37 @@ const chapters = [
   },
 ];
 
+function moveToChapter(section: HTMLElement, index: number, behavior: ScrollBehavior) {
+  const header = document.querySelector('header')?.getBoundingClientRect().height ?? 68;
+  const start = section.getBoundingClientRect().top + window.scrollY - header;
+  const distance = section.offsetHeight - window.innerHeight + header;
+  const fraction = index === 0 ? 0 : (index + 0.15) / chapters.length;
+  window.scrollTo({ top: Math.max(0, start + distance * fraction), behavior });
+}
+
 export function ScrollNarrative() {
   const navigate = useNavigate();
   const root = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState(0);
-  const reducedBySystem = useMediaQuery('(prefers-reduced-motion: reduce)', { noSsr: true });
+  const chapter = useRef(active);
+  const preference = useMotionPreference();
   // Below this height a sticky stage would put the navigation outside the viewport.
   const compact = useMediaQuery('(max-height: 318px), (max-width: 579px) and (max-height: 460px)', { noSsr: true });
-  const [paused, setPaused] = useState(false);
-  const reduced = reducedBySystem || compact || paused;
+  const reduced = compact || preference.reduced;
   const [ready, setReady] = useState(false);
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+
+  // Maintain the chapter across motion changes even though the two layouts have
+  // different scroll ranges. An ordinary chapter change must not interrupt scrolling.
+  useLayoutEffect(() => {
+    chapter.current = active;
+  }, [active]);
+
+  useLayoutEffect(() => {
+    if (reduced) window.scrollTo({ top: 0, behavior: 'instant' });
+    else if (root.current && chapter.current) moveToChapter(root.current, chapter.current, 'instant');
+  }, [reduced]);
 
   useEffect(() => {
     setHeaderSlot(document.getElementById('narrative-header-controls'));
@@ -137,13 +157,7 @@ export function ScrollNarrative() {
       setActive(index);
       return;
     }
-    const section = root.current;
-    if (!section) return;
-    const header = document.querySelector('header')?.getBoundingClientRect().height ?? 68;
-    const start = section.getBoundingClientRect().top + window.scrollY - header;
-    const distance = section.offsetHeight - window.innerHeight + header;
-    const fraction = index === 0 ? 0 : (index + 0.15) / chapters.length;
-    window.scrollTo({ top: Math.max(0, start + distance * fraction), behavior: 'smooth' });
+    if (root.current) moveToChapter(root.current, index, 'smooth');
   };
   return (
     <>
@@ -158,18 +172,23 @@ export function ScrollNarrative() {
             {headerSlot &&
               createPortal(
                 <div className="pill-header-controls">
-                  {!reducedBySystem && !compact && (
+                  {!preference.system && !compact && (
                     <button
                       type="button"
-                      aria-pressed={paused}
+                      className="pill-motion"
+                      aria-label="Reduce motion"
+                      title={preference.paused ? 'Restore motion' : 'Reduce motion'}
+                      aria-pressed={preference.paused}
                       onClick={() => {
                         setReady(false);
-                        setPaused(value => !value);
-                        window.scrollTo({ top: 0, behavior: 'instant' });
-                        setActive(0);
+                        toggleMotion();
                       }}
                     >
-                      Reduce motion
+                      <span>Reduce motion</span>
+                      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+                        <circle cx="10" cy="10" r="8.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                        <path fill="currentColor" d={preference.paused ? 'M8 6l6 4-6 4Z' : 'M7 6h2v8H7zm4 0h2v8h-2z'} />
+                      </svg>
                     </button>
                   )}
                   <button type="button" onClick={enter}>

@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 import type { RootState } from '../../store/store';
 import { createAppTheme } from '../../styles/theme';
+import { useMotionPreference } from '../../hooks/useMotionPreference';
 import { Header } from './Header';
 import { Footer } from './Footer';
 import { LoadBoundary } from '../common/LoadBoundary';
@@ -15,6 +16,10 @@ interface MainLayoutProps {
 export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const themeMode = useSelector((state: RootState) => state.ui.theme);
   const location = useLocation();
+  const { reduced } = useMotionPreference();
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.motion = reduced ? 'reduced' : 'full';
+  }, [reduced]);
   const content = React.useRef<HTMLElement>(null);
 
   const theme = React.useMemo(() => createAppTheme(themeMode), [themeMode]);

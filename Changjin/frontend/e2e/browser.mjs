@@ -2023,3 +2023,75 @@ test('the aspirin example renders a complete drawing without loading the chemist
   await visible('CHEMBL25');
   assert.ok(requests.some(path => path.endsWith('fingerprints.bin')));
 });
+
+test('mobile motion settings keep the open chapter and prevent new animation requests on reload', async () => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const graphics = [];
+  page.on('request', request => {
+    if (/capsuleScene|three-core/.test(request.url())) graphics.push(request.url());
+  });
+  await go('/');
+  const motion = byRole('button', 'Reduce motion');
+  const nav = byRole('navigation', 'Introduction chapters');
+  await nav.waitFor();
+  assert.equal(await motion.isVisible(), true);
+  const step = nav.getByRole('button').nth(2);
+  await step.click();
+  await byRole('link', /Explore the aspirin neighborhood/).waitFor();
+  await motion.click();
+  assert.equal(await motion.getAttribute('aria-pressed'), 'true');
+  assert.equal(await step.getAttribute('aria-current'), 'step');
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.ok(graphics.length > 0);
+  await noOverflow();
+  graphics.length = 0;
+  await page.reload({ waitUntil: 'load' });
+  await motion.waitFor();
+  assert.equal(await motion.getAttribute('aria-pressed'), 'true');
+  await step.click();
+  await byRole('link', /Explore the aspirin neighborhood/).waitFor();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.deepEqual(graphics, []);
+  await motion.click();
+  await page.waitForFunction(() => scrollY > innerHeight);
+  assert.equal(await motion.getAttribute('aria-pressed'), 'false');
+  assert.equal(await step.getAttribute('aria-current'), 'step');
+  await noOverflow();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await motion.waitFor({ state: 'hidden' });
+  await nav.getByRole('button').first().click();
+  await byRole('combobox', /drug name/i).waitFor();
+});
+
+test('main links and motion control stay fully in view across phone and tablet breakpoints', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await go('/');
+  const motion = byRole('button', 'Reduce motion');
+  await motion.waitFor();
+  for (const width of [600, 599, 640, 900, 899, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const controls = byRole('banner', '').locator('a, button').filter({ visible: true });
+    const outside = await controls.evaluateAll(items => items.filter(item => {
+      const bounds = item.getBoundingClientRect();
+      return bounds.left < 0 || bounds.right > innerWidth || item.scrollWidth > item.clientWidth + 1;
+    }).map(item => item.getAttribute('aria-label') ?? item.textContent));
+    assert.deepEqual(outside, [], width + 'px');
+    await noOverflow();
+  }
+});
+
+test('a saved motion preference also stops repeating background effects after navigation', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await go('/');
+  await byRole('button', 'Reduce motion').click();
+  const repeating = () => page.evaluate(() => document.getAnimations().filter(animation =>
+    animation.effect?.getTiming().iterations === Infinity && animation.playState === 'running'
+  ).length);
+  assert.equal(await repeating(), 0);
+  await byRole('link', 'Structures').click();
+  await byRole('textbox', 'Compound name').waitFor();
+  assert.equal(await repeating(), 0);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
+});

@@ -62,7 +62,7 @@ const BrandMark: React.FC = () => (
 
 export const Header: React.FC = () => {
   const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const compact = useMediaQuery(theme.breakpoints.down(680));
   const location = useLocation();
   const isLanding = location.pathname === '/';
   const dispatch = useDispatch();
@@ -130,7 +130,7 @@ export const Header: React.FC = () => {
           <Box
             component={Link}
             to="/"
-            aria-label={isMobile ? 'ChemSearch home' : undefined}
+            aria-label={compact ? 'ChemSearch home' : undefined}
             aria-current={isLanding ? 'page' : undefined}
             sx={{
               display: 'flex',
@@ -172,7 +172,7 @@ export const Header: React.FC = () => {
                 component={Link}
                 key={path}
                 to={path}
-                startIcon={!isMobile ? <Icon fontSize="small" /> : undefined}
+                startIcon={!compact ? <Icon fontSize="small" /> : undefined}
                 aria-current={activeSection === path ? 'page' : undefined}
                 sx={navButtonSx(activeSection === path)}
               >
@@ -196,7 +196,7 @@ export const Header: React.FC = () => {
           {isLanding && (
             <Box
               id="narrative-header-controls"
-              sx={{ flexShrink: 0, display: { xs: 'none', md: 'block' } }}
+              sx={{ flexShrink: 0, '&:empty': { display: 'none' } }}
             />
           )}
         </Toolbar>

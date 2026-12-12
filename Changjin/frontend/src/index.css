@@ -139,13 +139,18 @@ body {
   html {
     scroll-behavior: auto;
   }
-  *,
-  *::before,
-  *::after {
-    animation-delay: 0s !important;
-    animation-duration: 0.01ms !important;
-    transition-delay: 0s !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0s !important;
-  }
+}
+
+/* MainLayout applies both the device preference and the manual control here. */
+html[data-motion='reduced'] {
+  scroll-behavior: auto;
+}
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-delay: 0s !important;
+  animation-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
 }
