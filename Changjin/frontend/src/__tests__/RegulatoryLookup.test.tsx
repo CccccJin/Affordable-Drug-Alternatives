@@ -180,3 +180,16 @@ it('does not drop an unverified name or a malformed strength from the lookup', a
   await screen.findByText(/no match in the loaded indexes/i);
   expect(screen.queryByRole('button', { name: /show all indexed strengths/i })).toBeNull();
 });
+
+it('can recover an old comparison by FDA ID when the original name is no longer indexed', async () => {
+  show('/alternatives?drug=retired&first=NDA001222%2F003&firstNdc=00001000102&second=ANDA100012%2F001&snapshot=old');
+  await screen.findByText(/no match in the loaded/i);
+  expect(screen.getByText(/different snapshot/i)).toBeInTheDocument();
+  expect(screen.queryByRole('table', { name: /selected products/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /look up NDA001222\/003/i }));
+  await screen.findByRole('region', { name: 'Selected product record' });
+  expect(screen.getByLabelText('First product')).toHaveValue('NDA001222/003');
+  expect(screen.getByLabelText('First package')).toHaveValue('00001000101');
+  expect(screen.getByLabelText('Second product')).toHaveValue('');
+  expect(screen.queryByText(/different snapshot/i)).toBeNull();
+});

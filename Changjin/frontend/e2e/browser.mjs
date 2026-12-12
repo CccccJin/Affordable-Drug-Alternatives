@@ -2400,3 +2400,27 @@ test('NADAC plots have one separate labelled mark per product and identify every
     await byRole('heading', 'Search history').waitFor();
   }
 });
+
+test('unresolvable old links require a deliberate new FDA lookup for either product', async () => {
+  await page.setViewportSize({ width: 320, height: 670 });
+  const old = new URLSearchParams({ drug: 'Unlisted Name', snapshot: 'previous',
+    first: 'NDA020702/002', second: 'ANDA091226/002', secondNdc: '00378395177' });
+  await go('/alternatives?' + old);
+  await visible(/No match in the loaded indexes/i);
+  assert.match(await body(), /different snapshot/i);
+  assert.equal(await byRole('button', /Download evidence/).count(), 0);
+  await noOverflow();
+  await byRole('button', 'Look up ANDA091226/002').click();
+  await byRole('region', 'Selected product record').waitFor();
+  assert.equal(await page.getByLabel('First product').inputValue(), old.get('second'));
+  assert.equal(await page.getByLabel('Second product').inputValue(), '');
+  const current = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(current.get('snapshot'), snapshot);
+  assert.equal(current.get('firstNdc'), null);
+  assert.equal(current.get('second'), null);
+  await noOverflow();
+  await go('/alternatives?drug=00000000000&snapshot=previous');
+  await visible(/No match in the loaded indexes/i);
+  assert.match(await body(), /different snapshot/i);
+  assert.equal(await byRole('region', 'Selected product record').count(), 0);
+});

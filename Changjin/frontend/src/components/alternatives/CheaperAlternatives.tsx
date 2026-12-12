@@ -169,6 +169,9 @@ const Lookup: React.FC = () => {
     return { drug: product.tradeName, first: id };
   }, [query, direct, selecting, orange.data, purple.data]);
   const snapshot = ob?.snapshot ?? pb?.snapshot;
+  const linkedSnapshot = searchParams.get('snapshot');
+  const missingSelection = !direct && !batch && result.status === 'no-match'
+    && (selecting || linkedSnapshot !== null);
   if (identified && snapshot) {
     return (
       <Navigate
@@ -332,6 +335,22 @@ const Lookup: React.FC = () => {
           {classes}
           {atc.classes.length > 0 && <NadacDisclaimer />}
         </>
+      )}
+      {missingSelection && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          <Typography variant="body2">
+            {snapshot && snapshot !== linkedSnapshot && 'This link refers to a different snapshot. '}
+            The linked record could not be verified. A new lookup uses current records and clears
+            the old package and comparison selections.
+          </Typography>
+          {Array.from(new Set([searchParams.get('first'), searchParams.get('second')])).map(id =>
+            id && (
+              <Button key={id} size="small" sx={{ mt: 1, mr: 1 }} variant="outlined" onClick={() => submit(id)}>
+                Look up {id}
+              </Button>
+            )
+          )}
+        </Alert>
       )}
       {!direct && !batch && result.status === 'no-match' && (
         <Alert severity="info" variant="outlined">
