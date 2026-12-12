@@ -10,6 +10,7 @@ import { __resetAtcCache } from '../services/api/atcApi';
 const drug = {
   meta: { snapshot: 'fixture123', orange_book: 'products.txt', generated: '2026-12-12',
     rules: { A1: { grade: 'A', meaning: 'Catalogue wording for this release.', action: 'unused' } },
+    cost_disclaimer: 'Fixture NADAC disclosure for pharmacy acquisition costs only. Your out-of-pocket cost may differ.',
     nadac_week: '2026-12-09', openfda_ndc: '2026-12-11', cost_basis: 'acquisition_cost',
     coverage: { groups: 1, with_acquisition_cost_saving: 1, members: 2 } },
   groups: [{ i: 'TEST', df: 'TABLET', r: 'ORAL', s: '20MG', n: 2, sv: -22, su: 'EA',
@@ -204,4 +205,10 @@ it('reports the extract date and actual index counts even for a name with no mat
   expect(coverage).toHaveTextContent('cannot be added together');
   expect(coverage).toHaveTextContent(drug.meta.snapshot);
   expect(coverage).not.toHaveTextContent(/CMS NADAC\s*·|openFDA NDC\s*·/);
+});
+
+it('shows the loaded release’s acquisition cost disclosure next to its FDA results', async () => {
+  show('/alternatives?drug=brand');
+  await screen.findByText(/1 equivalence group for/i);
+  expect(screen.getByText(drug.meta.cost_disclaimer)).toBeVisible();
 });

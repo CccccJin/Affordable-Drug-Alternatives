@@ -137,7 +137,7 @@ export const BatchReview = ({ orange, purple }: Props) => {
           An absent ID may be outside this index. Absence does not establish withdrawal.
           Opening a record adds its public ID to the new tab’s URL. Your list stays here.
         </Typography>
-        <NadacDisclaimer />
+        <NadacDisclaimer meta={orange.meta} />
         {result.records.map(row => (
           <Paper key={row.id} variant="outlined" sx={{ p: 2 }}>
             <Stack direction="row" gap={1} flexWrap="wrap" justifyContent="space-between">

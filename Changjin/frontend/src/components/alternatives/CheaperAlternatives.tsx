@@ -291,7 +291,7 @@ const Lookup: React.FC = () => {
             <Alert severity="info">No match in the loaded ATC index.</Alert>
           )}
           {classes}
-          {atc.classes.length > 0 && <NadacDisclaimer />}
+          {atc.classes.length > 0 && <NadacDisclaimer meta={atc.meta} />}
         </>
       )}
       {missingSelection && (
@@ -361,7 +361,7 @@ const Lookup: React.FC = () => {
             families={result.biologicHighlights}
             onReview={reviewPair}
           />
-          <NadacDisclaimer />
+          <NadacDisclaimer meta={relevant.find(record => record?.snapshot)} />
         </>
       )}
 
@@ -400,7 +400,7 @@ const Lookup: React.FC = () => {
           )}
 
           {!selecting && classes}
-          <NadacDisclaimer />
+          <NadacDisclaimer meta={relevant.find(record => record?.snapshot)} />
         </>
       )}
       {query && !pending && coverage}

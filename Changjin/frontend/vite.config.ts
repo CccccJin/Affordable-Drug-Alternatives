@@ -42,9 +42,13 @@ for (const file of ['compounds.json', 'fingerprints.bin', 'descriptors.json', 'm
 const releases = ['substitutability.json', 'biologics.json', 'atc_classes.json'].map(file =>
   JSON.parse(dataBytes(file).toString('utf8'))
 )
+const nadac = JSON.parse(readFileSync(new URL('./src/data/nadac.json', import.meta.url), 'utf8'))
 const snapshots = releases.map(data => data.meta.snapshot)
 const [orange, purple] = releases.slice(0, 2).map(data => Object.keys(data.name_index).sort())
-if (!snapshots[0] || new Set(snapshots).size !== 1) {
+if (!/^[a-f0-9]{16}$/.test(snapshots[0]) || new Set(snapshots).size !== 1 ||
+    releases.some(({ meta }) => meta.generated !== releases[0].meta.generated ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(meta.generated) || meta.cost_basis !== 'acquisition_cost' ||
+      !nadac.disclaimer || meta.cost_disclaimer !== nadac.disclaimer)) {
   throw new Error('Inconsistent FDA/CMS data. Run python refresh_extracts.py in Changjin.')
 }
 

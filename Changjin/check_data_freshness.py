@@ -98,6 +98,11 @@ def check(today: date | None = None, data_dir: Path | None = None) -> list[dict]
             for item in report:
                 if affected := conflicts.intersection(EXTRACTS[item["file"]][1]):
                     item.update(stale=True, note="conflicting source versions: " + ", ".join(sorted(affected)))
+        elif len({item["generated"] for item in report}) != 1:
+            # Snapshot IDs intentionally survive identical reruns. A release
+            # still has to come from one export, including its visible date.
+            for item in report:
+                item.update(stale=True, note="mixed generation dates")
         elif snapshot_id(data) not in snapshots:
             for item in report:
                 item.update(stale=True, note="extract content changed since release")

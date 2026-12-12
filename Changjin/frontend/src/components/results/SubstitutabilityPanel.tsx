@@ -50,7 +50,7 @@ export const SubstitutabilityPanel: React.FC<SubstitutabilityPanelProps> = ({ co
             <EquivalenceGroupCard key={groupKey(group)} group={group} />
           ))}
 
-          <NadacDisclaimer />
+          <NadacDisclaimer meta={result.meta} />
 
           <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block' }}>
             Sources: FDA Orange Book &middot; CMS NADAC week of {result.meta.nadacWeek}

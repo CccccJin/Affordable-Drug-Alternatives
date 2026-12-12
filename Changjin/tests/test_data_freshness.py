@@ -153,3 +153,12 @@ def test_one_snapshot_cannot_claim_two_versions_of_a_shared_source(tmp_path):
         (tmp_path / name).write_text(json.dumps(payload))
     report = check(today=date(2027, 1, 2), data_dir=tmp_path)
     assert all(item["stale"] and "nadac" in item["note"] for item in report)
+
+def test_identical_records_cannot_hide_a_partial_rebuild_from_another_day(tmp_path):
+    build(tmp_path)
+    path = tmp_path / "biologics.json"
+    payload = json.loads(path.read_bytes())
+    payload["meta"]["generated"] = "2027-01-02"
+    path.write_text(json.dumps(payload))
+    report = check(today=date(2027, 1, 3), data_dir=tmp_path)
+    assert all(row["stale"] and "generation dates" in row["note"] for row in report)

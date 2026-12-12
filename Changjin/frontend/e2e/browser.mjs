@@ -186,6 +186,7 @@ test('a disjoint TE pair is shareable without showing a different product’s pe
   assert.equal(evidence.sources.nadac.date, meta.nadac_week);
   assert.match(evidence.links.fda, /fda\.gov/);
   assert.match(evidence.disclaimer, /copay/i);
+  assert.equal(evidence.disclaimer, meta.cost_disclaimer);
   url.set('snapshot', 'old');
   await go('/alternatives?' + url);
   await visible(/different snapshot/i);
@@ -298,6 +299,7 @@ test('batch review handles only public IDs locally and compares imported snapsho
   const first = await download('Download review');
   assert.equal(first.snapshot, snapshot);
   assert.equal(first.generated, meta.generated);
+  assert.equal(first.disclaimer, meta.cost_disclaimer);
   assert.equal(first.records.length, 3);
   assert.deepEqual(first.excludedRows, [
     { line: 5, reason: 'Invalid product ID' }, { line: 6, reason: 'Duplicate product ID' },
@@ -1890,6 +1892,7 @@ test('pharmacy acquisition cost and out-of-pocket context are visible before the
     const note = byRole('complementary', 'Clinical limitations');
     const cost = note.getByText(/NADAC.*pharmacy acquisition cost.*out-of-pocket/i);
     assert.equal(await cost.isVisible(), true, path);
+    await visible(meta.cost_disclaimer);
     const content = await body();
     const amount = content.search(/\$\s*\d|NADAC \(USD\)/);
     assert.ok(amount > content.indexOf('out-of-pocket') && content.indexOf('out-of-pocket') >= 0, path);
