@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
-import type { BiologicsData, SubstitutabilityData } from '../../types/api';
+import type { BiologicsData, NadacPackage, SubstitutabilityData } from '../../types/api';
 import { downloadFile } from '../../services/export/download';
 import { NadacDisclaimer } from '../substitutability/NadacDisclaimer';
 import { products } from './compareProducts';
@@ -11,12 +11,31 @@ interface Props { orange: SubstitutabilityData; purple: BiologicsData }
 
 type ReviewRow = ReturnType<typeof review>['records'][number];
 
-const amount = (record: ReviewRow['current']) =>
+const amount = (record: ReviewRow['current'] | NadacPackage) =>
   record?.acquisitionCost && record.pricingUnit
     ? '$' + record.acquisitionCost.toFixed(5) + ' per ' + record.pricingUnit : '—';
 
 const rows = (lines: number[]) => lines.slice(0, 12).join(', ') + (lines.length > 12 ? '…' : '');
 const example = 'NDA021368/003\nANDA216932/001\nBLA761201/001';
+
+function OtherPackages({ row }: { row: ReviewRow }) {
+  const previous = row.previous?.otherPackages;
+  const current = row.current?.otherPackages ?? [];
+  const changed = row.changed.includes('otherPackages');
+  if (!changed && !current.length) return null;
+  const list = (label: string, quotes: NadacPackage[]) => quotes.length
+    ? quotes.map(q => <Typography variant="body2" key={q.ndc}>
+        {label} · NDC {q.ndc} · {amount(q)} · effective {q.effectiveDate}
+      </Typography>)
+    : <Typography variant="body2">{label} · No additional packages</Typography>;
+  return (
+    <Box component="details" open={changed} sx={{ mt: 1, fontSize: '0.875rem', '& summary': { cursor: 'pointer' } }}>
+      <summary>{changed ? 'Other packages changed' : 'Other packages (' + current.length + ')'}</summary>
+      {changed && previous && <Box>{list('Previous', previous)}</Box>}
+      <Box>{list('Current', current)}</Box>
+    </Box>
+  );
+}
 
 export const BatchReview = ({ orange, purple }: Props) => {
   const snapshot = orange.meta.snapshot;
@@ -71,7 +90,7 @@ export const BatchReview = ({ orange, purple }: Props) => {
   };
   const save = () => {
     const sources = { ...orange.meta.sources, ...purple.meta.sources };
-    downloadFile(JSON.stringify({ ...result, sources }, null, 2), 'review-' + snapshot + '.json', 'application/json');
+    downloadFile(JSON.stringify({ ...result, sources }), 'review-' + snapshot + '.json', 'application/json');
   };
 
   return (
@@ -98,6 +117,7 @@ export const BatchReview = ({ orange, purple }: Props) => {
           </Stack>
           {prior && <Typography variant="body2">
             Comparing with {prior.snapshot}. Previous values come from your file and have not been independently verified.
+            {prior.legacy && ' This older file covers the default package only. Other packages cannot be compared.'}
           </Typography>}
           {message && <Alert severity="warning">{message}</Alert>}
         </Stack>
@@ -130,11 +150,10 @@ export const BatchReview = ({ orange, purple }: Props) => {
                 row.current.referenceProduct].filter(Boolean).join(' · ')}
             </Typography>}
             {row.current && <Box sx={{ mt: 1 }}>
-              <Typography variant="body2" fontWeight={600}>{labels.acquisitionCost}</Typography>
-              <Typography variant="body2">
-                {row.previous && row.changed.some(key => ['acquisitionCost', 'ndc', 'pricingUnit', 'effectiveDate'].includes(key))
-                  ? amount(row.previous) + ' → ' + amount(row.current) : amount(row.current)}
-              </Typography>
+              <Typography variant="body2" fontWeight={600}>{labels.acquisitionCost} · default package</Typography>
+              {row.previous && row.changed.some(key => ['acquisitionCost', 'ndc', 'pricingUnit', 'effectiveDate'].includes(key))
+                && <Typography variant="body2">Previous · {amount(row.previous)}</Typography>}
+              <Typography variant="body2">Current · {amount(row.current)}</Typography>
               {row.current.ndc && <Typography variant="body2" color="text.secondary">
                 NDC {row.current.ndc} · effective {row.current.effectiveDate}
               </Typography>}
@@ -142,8 +161,13 @@ export const BatchReview = ({ orange, purple }: Props) => {
                 && <Typography variant="body2" color="text.secondary">
                   Different pricing units. These amounts cannot be compared.
                 </Typography>}
+              {row.previous?.ndc && row.current.ndc && row.changed.includes('ndc')
+                && <Typography variant="body2" color="text.secondary">
+                  Different default packages. The amounts describe different NDCs.
+                </Typography>}
+              <OtherPackages row={row} />
             </Box>}
-            {row.changed.filter(key => key !== 'acquisitionCost').map(key => (
+            {row.changed.filter(key => key !== 'acquisitionCost' && key !== 'otherPackages').map(key => (
               <Box key={key} sx={{ mt: 1 }}>
                 <Typography variant="body2" fontWeight={600}>{labels[key]}</Typography>
                 <Typography variant="body2">{row.previous?.[key] ?? '—'} → {row.current?.[key] ?? '—'}</Typography>

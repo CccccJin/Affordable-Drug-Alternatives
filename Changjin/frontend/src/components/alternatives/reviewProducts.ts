@@ -1,10 +1,12 @@
 import { isProductId } from '../substitutability/groups';
 import type { Product } from './compareProducts';
+import type { NadacPackage } from '../../types/api';
 import nadac from '../../data/nadac.json' with { type: 'json' };
 
 export const MAX_ITEMS = 200;
 export const MAX_BYTES = 1024 * 1024;
-const SCHEMA = 'fda-product-review/v1';
+const LEGACY = 'fda-product-review/v1';
+const SCHEMA = 'fda-product-review/v2';
 const invalidReview = () => new Error('Choose a valid JSON review downloaded from this page.');
 
 export function parseList(text: string) {
@@ -30,9 +32,28 @@ export const labels = {
 };
 
 type Field = keyof typeof labels;
-type Evidence = Record<Exclude<Field, 'acquisitionCost'>, string | null> & { acquisitionCost: number | null };
+type Evidence = Record<Exclude<Field, 'acquisitionCost'>, string | null> & {
+  acquisitionCost: number | null;
+  otherPackages?: NadacPackage[];
+};
 const fields = Object.keys(labels) as Field[];
-export type Previous = { snapshot: string; products: Map<string, Evidence | null> };
+export type Previous = { snapshot: string; products: Map<string, Evidence | null>; legacy: boolean };
+
+const byNdc = (a: NadacPackage, b: NadacPackage) => a.ndc.localeCompare(b.ndc);
+const samePackages = (a: NadacPackage[], b: NadacPackage[]) =>
+  a.length === b.length && a.every((p, i) => p.ndc === b[i].ndc && p.pricingUnit === b[i].pricingUnit
+    && p.acquisitionCost === b[i].acquisitionCost && p.effectiveDate === b[i].effectiveDate);
+const validAmount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0;
+const validDate = (value: unknown) => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+
+function parsePackage(value: unknown): NadacPackage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidReview();
+  const { ndc, acquisitionCost, pricingUnit, effectiveDate } = value as NadacPackage;
+  if (typeof ndc !== 'string' || !/^\d{11}$/.test(ndc) || !validAmount(acquisitionCost)
+      || !['EA', 'ML', 'GM'].includes(pricingUnit) || !validDate(effectiveDate)) throw invalidReview();
+  return { ndc, acquisitionCost, pricingUnit, effectiveDate };
+}
 
 function evidence(p: Product): Evidence {
   return {
@@ -45,39 +66,54 @@ function evidence(p: Product): Evidence {
     rule: 'rule' in p ? p.rule || null : null,
     ndc: p.ndc ?? null, acquisitionCost: p.acquisitionCost,
     pricingUnit: p.pricingUnit, effectiveDate: p.effectiveDate ?? null,
+    otherPackages: [...(p.otherPackages ?? [])].sort(byNdc),
   };
 }
 
 // Imported values describe the previous snapshot only. Never merge them into
 // the active product index or pass them to comparison or name resolution.
-function parseEvidence(value: unknown): Evidence | null {
+function parseEvidence(value: unknown, legacy: boolean): Evidence | null {
   if (value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) throw invalidReview();
   const entries = fields.map(field => {
     const v = (value as Record<string, unknown>)[field];
     if (field === 'acquisitionCost') {
-      if (v !== null && (typeof v !== 'number' || !Number.isFinite(v) || v <= 0)) throw invalidReview();
+      if (v !== null && !validAmount(v)) throw invalidReview();
     } else if (v !== null && (typeof v !== 'string' || v.length > 1000)) throw invalidReview();
     return [field, v];
   });
   const result = Object.fromEntries(entries) as Evidence;
   if (!result.tradeName || !result.ingredient) throw invalidReview();
+  if ([result.ndc, result.acquisitionCost, result.pricingUnit, result.effectiveDate].some(v => v !== null)) {
+    parsePackage(result);
+  }
+  if (!legacy) {
+    const extras = (value as Record<string, unknown>).otherPackages;
+    if (!Array.isArray(extras) || (!result.ndc && extras.length)) throw invalidReview();
+    result.otherPackages = extras.map(parsePackage).sort(byNdc);
+    const ids = new Set([result.ndc]);
+    for (const { ndc } of result.otherPackages) {
+      if (ids.has(ndc)) throw invalidReview();
+      ids.add(ndc);
+    }
+  }
   return result;
 }
 
 export function readPrevious(text: string): Previous {
   let input;
   try { input = JSON.parse(text); } catch { throw invalidReview(); }
-  if (input?.schema !== SCHEMA || typeof input.snapshot !== 'string' || !/^[\da-f]{16}$/.test(input.snapshot)
+  const legacy = input?.schema === LEGACY;
+  if ((!legacy && input?.schema !== SCHEMA) || typeof input.snapshot !== 'string' || !/^[\da-f]{16}$/.test(input.snapshot)
       || !Array.isArray(input.records) || !input.records.length || input.records.length > MAX_ITEMS) {
     throw invalidReview();
   }
   const products = new Map<string, Evidence | null>();
   for (const row of input.records) {
     if (typeof row?.id !== 'string' || !isProductId(row.id) || products.has(row.id)) throw invalidReview();
-    products.set(row.id, parseEvidence(row.current));
+    products.set(row.id, parseEvidence(row.current, legacy));
   }
-  return { snapshot: input.snapshot, products };
+  return { snapshot: input.snapshot, products, legacy };
 }
 
 export function review(ids: string[], index: Map<string, Product>, snapshot: string, prior?: Previous,
@@ -93,7 +129,11 @@ export function review(ids: string[], index: Map<string, Product>, snapshot: str
     const product = index.get(id);
     const current = product ? evidence(product) : null;
     const previous = prior?.products.get(id);
-    const changed = previous && current ? fields.filter(key => previous[key] !== current[key]) : [];
+    const changed: (Field | 'otherPackages')[] = previous && current
+      ? fields.filter(key => previous[key] !== current[key]) : [];
+    if (previous?.otherPackages && current?.otherPackages && !samePackages(previous.otherPackages, current.otherPackages)) {
+      changed.push('otherPackages');
+    }
     let status = current ? 'Found' : 'Not in current index';
     if (previous !== undefined) {
       if (current && previous) status = changed.length ? 'Changed' : 'Unchanged';
@@ -104,7 +144,8 @@ export function review(ids: string[], index: Map<string, Product>, snapshot: str
     return { id, status, changed, previous, current };
   });
   return {
-    schema: SCHEMA, snapshot, previousSnapshot: prior?.snapshot, records, excludedCount, excludedRows,
+    schema: SCHEMA, snapshot, previousSnapshot: prior?.snapshot, previousDefaultOnly: prior?.legacy,
+    records, excludedCount, excludedRows,
     scope: 'Index membership only. An absent record does not establish withdrawal. Previous values come from a user-selected file.',
     disclaimer: nadac.disclaimer,
   };

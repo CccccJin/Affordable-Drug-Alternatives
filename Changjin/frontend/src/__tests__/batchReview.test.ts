@@ -68,3 +68,45 @@ it('rejects unrelated JSON and strips unexpected properties before re-export', (
   const clean = readPrevious(encoded.replace('"teCode":', '"note":"spoof","teCode":'));
   expect(JSON.stringify(review([id], new Map(), snapshot, clean))).not.toContain('spoof');
 });
+
+it('detects a changed non-default NDC and ignores package order on a round trip', () => {
+  const extra = { ndc: '00001000102', acquisitionCost: 9, pricingUnit: 'EA', effectiveDate: '2026-12-01' };
+  const another = { ...extra, ndc: '00001000103' };
+  const build = (otherPackages: typeof extra[]) =>
+    new Map([[id, { ...product, otherPackages }]]);
+  const original = review([id], build([extra, another]), snapshot);
+  const prior = readPrevious(JSON.stringify(original));
+  const after = review([id], build([another, { ...extra, acquisitionCost: 10 }]), snapshot, prior);
+  expect(after.records[0].status).toBe('Changed');
+  expect(after.records[0].changed).toEqual(['otherPackages']);
+  expect(after.records[0].previous).toMatchObject({ otherPackages: [extra, another] });
+  expect(review([id], build([another, extra]), snapshot, prior).records[0].status).toBe('Unchanged');
+});
+
+it('keeps historical single-package reviews readable without inferring new package coverage', () => {
+  const current = new Map([[id, { ...product, otherPackages: [
+    { ndc: '00001000102', acquisitionCost: 9, pricingUnit: 'EA', effectiveDate: '2026-12-01' },
+  ] }]]);
+  const legacy = review([id], current, snapshot);
+  legacy.schema = 'fda-product-review/v1';
+  delete legacy.records[0].current?.otherPackages;
+  const result = review([id], current, snapshot, readPrevious(JSON.stringify(legacy)));
+  expect(result.previousDefaultOnly).toBe(true);
+  expect(result.records[0].changed).toEqual([]);
+  expect(result.records[0].previous?.otherPackages).toBeUndefined();
+  expect(result.records[0].current?.otherPackages).toHaveLength(1);
+});
+
+it('rejects ambiguous or incomplete package evidence before reporting changes', () => {
+  const quote = { ndc: '00001000102', acquisitionCost: 9, pricingUnit: 'EA', effectiveDate: '2026-12-01' };
+  const base = review([id], new Map([[id, { ...product, otherPackages: [quote] }]]), snapshot);
+  const value = JSON.stringify(base);
+  for (const bad of [value.replace(quote.ndc, product.ndc), value.replace(quote.ndc, '01'),
+    value.replace(quote.effectiveDate, '2026-02-30'), value.replace('"pricingUnit":"EA"', '"pricingUnit":null'),
+    value.replace('"acquisitionCost":9', '"acquisitionCost":0'), value.replace('otherPackages', 'unknownField')]) {
+    expect(() => readPrevious(bad)).toThrow(/valid JSON/);
+  }
+  expect(() => readPrevious(JSON.stringify({ ...base, records: [
+    { id, current: { ...base.records[0].current, otherPackages: [quote, quote] } },
+  ] }))).toThrow(/valid JSON/);
+});

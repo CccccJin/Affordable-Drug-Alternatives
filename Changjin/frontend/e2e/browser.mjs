@@ -1557,3 +1557,52 @@ test('ambiguous FDA links never pick an arbitrary product, package, snapshot or 
   assert.equal(await byRole('combobox', /Brand or generic/).inputValue(), '');
   assert.match(page.url(), /#\/alternatives$/);
 });
+
+test('batch review shows changes to other packages without implying a change to the default NDC', async () => {
+  await page.setViewportSize({ width: 320, height: 660 });
+  await go('/alternatives?view=review');
+  await byRole('textbox', 'FDA product IDs').fill('NDA020788/001');
+  await byRole('button', 'Review IDs').click();
+  const exported = await download('Download review');
+  assert.equal(exported.schema, 'fda-product-review/v2');
+  const quote = exported.records[0].current.otherPackages[0];
+  assert.equal(quote.ndc, '78206015201');
+  quote.acquisitionCost = 5.25;
+  exported.snapshot = '0000000000000000';
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'prior.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)),
+  });
+  await visible(/0000000000000000/);
+  await byRole('button', 'Review IDs').click();
+  await visible('Changed');
+  await visible(/NDC 78206015201/);
+  await visible(/Previous.*\$5\.25000 per EA/);
+  await visible(/Current.*\$3\.97363 per EA/);
+  assert.doesNotMatch(await body(), /3\.58941 per EA →/);
+  assert.deepEqual((await download('Download review')).records[0].changed, ['otherPackages']);
+  await noOverflow();
+});
+
+test('a full 200-product review with the most packages can be downloaded, compared and imported again', async () => {
+  const ids = [...new Set(groups.flatMap(g => g.mem)
+    .sort((a, b) => (b.other_packages?.length ?? 0) - (a.other_packages?.length ?? 0))
+    .map(m => m.a + '/' + m.no))].slice(0, 200);
+  assert.equal(ids.length, 200);
+  await go('/alternatives?view=review');
+  await byRole('textbox', 'FDA product IDs').fill(ids.join('\n'));
+  await byRole('button', 'Review IDs').click();
+  await visible(/200 of 200 IDs/);
+  for (let i = 0; i < 2; i++) {
+    const exported = await download('Download review');
+    assert.deepEqual(exported.records.map(row => row.id), ids);
+    const buffer = Buffer.from(JSON.stringify(exported));
+    assert.ok(buffer.length <= 1024 * 1024);
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'compare.json', mimeType: 'application/json', buffer,
+    });
+    await visible(/Comparing with/);
+    await byRole('button', 'Review IDs').click();
+    await visible('Unchanged');
+    assert.equal(await page.getByText('Unchanged', { exact: true }).count(), 200);
+  }
+});
