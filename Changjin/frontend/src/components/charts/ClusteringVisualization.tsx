@@ -234,7 +234,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
     <Card className={className} variant="outlined" sx={{ minWidth: 0 }}>
       <CardContent>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 3 }}>
-          <Typography variant="h6">
+          <Typography variant="h6" component="h4">
             Chemical space
           </Typography>
 
@@ -305,7 +305,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
             </Box>
 
             {colorScheme === 'similarity' && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-              <Typography variant="caption">0</Typography><Box aria-label="Similarity color scale, 0 to 1" sx={{ width: 120, height: 8, borderRadius: 1, background: 'linear-gradient(90deg, rgb(255,100,0), rgb(0,100,255))' }} /><Typography variant="caption">1 · similarity</Typography>
+              <Typography variant="caption">0</Typography><Box role="img" aria-label="Similarity color scale, 0 to 1" sx={{ width: 120, height: 8, borderRadius: 1, background: 'linear-gradient(90deg, rgb(255,100,0), rgb(0,100,255))' }} /><Typography variant="caption">1 · similarity</Typography>
             </Box>}
             <Typography variant="body2" color="text.secondary">
               Click a point for its cluster. Colours show {
@@ -322,7 +322,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 
           {/* Cluster Information Panel */}
           <Box>
-            <Typography variant="subtitle1" gutterBottom>
+            <Typography variant="subtitle1" component="h5" gutterBottom>
               Cluster Summary
             </Typography>
 
@@ -394,7 +394,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
 
             {selectedCluster !== null && (
               <Box sx={{ mt: 2, p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
-                <Typography variant="subtitle2" gutterBottom>
+                <Typography variant="subtitle2" component="h5" gutterBottom>
                   Cluster {selectedCluster} Details
                 </Typography>
                 <Typography variant="body2">
@@ -409,7 +409,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
         {/* Cluster Statistics */}
         {clusteringData.clusters.length > 0 && (
           <Box sx={{ mt: 3, p: 2, borderRadius: 1, bgcolor: theme => alpha(theme.palette.primary.main, 0.07) }}>
-            <Typography variant="subtitle2" gutterBottom>
+            <Typography variant="subtitle2" component="h5" gutterBottom>
               Clustering Statistics
             </Typography>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
@@ -417,7 +417,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                 <Typography variant="body2" color="text.secondary">
                   Total Clusters
                 </Typography>
-                <Typography variant="h6">
+                <Typography variant="h6" component="p">
                   {clusteringData.clusters.length}
                 </Typography>
               </Box>
@@ -425,7 +425,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                 <Typography variant="body2" color="text.secondary">
                   Largest Cluster
                 </Typography>
-                <Typography variant="h6">
+                <Typography variant="h6" component="p">
                   {Math.max(...clusteringData.clusters.map(c => c.compounds.length))} compounds
                 </Typography>
               </Box>
@@ -433,7 +433,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                 <Typography variant="body2" color="text.secondary">
                   Avg Cluster Size
                 </Typography>
-                <Typography variant="h6">
+                <Typography variant="h6" component="p">
                   {(compounds.length / clusteringData.clusters.length).toFixed(1)} compounds
                 </Typography>
               </Box>

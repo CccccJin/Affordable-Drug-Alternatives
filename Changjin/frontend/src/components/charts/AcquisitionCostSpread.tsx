@@ -17,11 +17,11 @@ import { SPARSE_BELOW, formatUnitAmount, stackOffsets } from './spreadData';
  *   is drawn dotted. Colour is deliberately *not* used for this: identity and
  *   confidence would then share one channel and neither would read cleanly.
  *
- * BRAND_MARK is the only colour in this file with a meaning. It is not from the
+ * The brand marker is the only colour in this file with a meaning. It is not from the
  * MUI semantic palette on purpose: those six are spoken for, and a mark that
  * means "reference product" must not also mean "error".
  */
-const BRAND_MARK = '#A8214B';
+const brandMarker = (mode: 'light' | 'dark') => mode === 'dark' ? '#FF9FB6' : '#A8214B';
 
 const LO = 0.005;
 const HI = 5000;
@@ -110,7 +110,7 @@ const Plot: React.FC<{ row: SpreadRow; width: number; height: number; r: number 
       {bx !== null && (
         <path
           d={`M ${bx - s} ${y} L ${bx} ${y - s} L ${bx + s} ${y} L ${bx} ${y + s} Z`}
-          fill={BRAND_MARK}
+          fill={brandMarker(theme.palette.mode)}
         />
       )}
     </svg>
@@ -118,19 +118,21 @@ const Plot: React.FC<{ row: SpreadRow; width: number; height: number; r: number 
 };
 
 /** Measures its box so the axis and every row share one pixel scale. */
-const useWidth = (): [React.RefObject<HTMLDivElement | null>, number] => {
+const useWidth = (hasRows: boolean): [React.RefObject<HTMLDivElement | null>, number] => {
   const ref = React.useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = React.useState(0);
   React.useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    // The first render can precede the Orange Book response. Attach to the
+    // chart when its data arrives and detach when a filter removes every row.
+    if (!el || !hasRows || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => {
       const w = entries[0]?.contentRect.width ?? 0;
       if (w > 0) setWidth(w);
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [hasRows]);
   return [ref, width];
 };
 
@@ -138,7 +140,7 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
   rows, nadacWeek,
 }) => {
   const theme = useTheme();
-  const [ref, width] = useWidth();
+  const [ref, width] = useWidth(rows.length > 0);
 
   if (rows.length === 0) return null;
 
@@ -164,10 +166,10 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
         }}
       >
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, flexWrap: 'wrap' }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+          <Typography variant="subtitle1" component="h4" sx={{ fontWeight: 600 }}>
             {specimen.ingredient}
           </Typography>
-          <Typography variant="h5" component="p" sx={{ fontWeight: 700, color: BRAND_MARK }}>
+          <Typography variant="h5" component="p" sx={{ fontWeight: 700, color: 'text.primary' }}>
             {ratioLabel(specimen.ratio)} spread
           </Typography>
         </Box>
@@ -188,7 +190,7 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
           <Box component="strong">{formatUnitAmount(specimen.lowest)}</Box> per {specimen.unit}.
           {specimen.brandName
             ? <> {specimen.brandName} has a NADAC of{' '}
-                <Box component="strong" sx={{ color: BRAND_MARK }}>
+                <Box component="strong" sx={{ color: brandMarker(theme.palette.mode) }}>
                   {formatUnitAmount(specimen.brandAcquisitionCost as number)}
                 </Box>.</>
             : <> The highest is{' '}
@@ -200,7 +202,7 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
         </Typography>
       </Box>
 
-      {rest.length > 0 && width > 0 && (
+      {rest.length > 0 && (
         <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
           {rest.map(row => (
             <Box
@@ -212,15 +214,19 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
               }}
             >
               <Box>
-                <Typography variant="body2" sx={{ fontWeight: 500, lineHeight: 1.25 }}>
+                <Typography variant="body2" component="h4" sx={{ fontWeight: 500, lineHeight: 1.25 }}>
                   {row.ingredient.toLowerCase()}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {row.strength} · {row.dosageForm.toLowerCase()} · {row.route} · {row.rule} · {row.code} · per {row.unit} · n={row.n}{row.sparse ? ', sparse' : ''}
                 </Typography>
               </Box>
-              <Plot row={row} width={width} height={40} r={2.6} />
-              <Axis width={width} />
+              {width > 0 && (
+                <>
+                  <Plot row={row} width={width} height={40} r={2.6} />
+                  <Axis width={width} />
+                </>
+              )}
               <Typography
                 variant="body2"
                 sx={{
@@ -245,7 +251,7 @@ export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: str
         </Typography>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
           <svg width="14" height="10" aria-hidden="true">
-            <path d="M1 5 L6 1 L11 5 L6 9 Z" fill={BRAND_MARK} />
+            <path d="M1 5 L6 1 L11 5 L6 9 Z" fill={brandMarker(theme.palette.mode)} />
           </svg>
           brand
         </Typography>

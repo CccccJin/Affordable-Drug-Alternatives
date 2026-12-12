@@ -1406,38 +1406,40 @@ test('incompatible RDKit files cannot draw or score and can be retried locally w
   assert.equal(modules, 2);
 });
 
+async function contrast(graph, kind = 'molecule') {
+  return graph.evaluate((root, kind) => {
+    const rgb = color => color.match(/[\d.]+/g)?.map(Number);
+    const light = values => values.slice(0, 3).reduce((level, channel, index) => {
+      const v = channel / 255;
+      return level + [0.2126, 0.7152, 0.0722][index] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    let a = 0;
+    const surface = [0, 0, 0];
+    for (let el = root; el && a < 1; el = el.parentElement) {
+      const rgba = rgb(getComputedStyle(el).backgroundColor);
+      const opacity = (rgba[3] ?? 1) * (1 - a);
+      for (let i = 0; i < 3; i++) surface[i] += rgba[i] * opacity;
+      a += opacity;
+    }
+    const bg = light(surface);
+    const colors = kind === 'text' ? new Set([getComputedStyle(root).color])
+      : new Set([...root.querySelectorAll('path')].flatMap(path => {
+        const style = getComputedStyle(path);
+        return [style.fill, style.stroke].filter(c => c !== 'none');
+      }));
+    if (colors.size < (kind === 'molecule' ? 3 : 1)) return 0;
+    return Math.min(...[...colors].map(c => {
+      const fg = light(rgb(c));
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    }));
+  }, kind);
+}
+
 test('molecular bonds and atom labels remain legible in both themes and fit in a phone dialog', async () => {
   await page.setViewportSize({ width: 320, height: 610 });
   await go('/results?query=CHEMBL1487');
   const picture = byRole('img', 'Chemical structure of ATORVASTATIN').first();
   await picture.waitFor();
-  async function contrast(graph) {
-    return graph.evaluate(root => {
-      const rgb = color => color.match(/[\d.]+/g)?.map(Number);
-      const light = values => values.slice(0, 3).reduce((level, channel, index) => {
-        const v = channel / 255;
-        return level + [0.2126, 0.7152, 0.0722][index] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-      }, 0);
-      let a = 0;
-      const surface = [0, 0, 0];
-      for (let el = root; el && a < 1; el = el.parentElement) {
-        const rgba = rgb(getComputedStyle(el).backgroundColor);
-        const opacity = (rgba[3] ?? 1) * (1 - a);
-        for (let i = 0; i < 3; i++) surface[i] += rgba[i] * opacity;
-        a += opacity;
-      }
-      const bg = light(surface);
-      const colors = new Set([...root.querySelectorAll('path')].flatMap(path => {
-        const style = getComputedStyle(path);
-        return [style.fill, style.stroke].filter(c => c !== 'none');
-      }));
-      if (colors.size < 3) return 0;
-      return Math.min(...[...colors].map(c => {
-        const fg = light(rgb(c));
-        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
-      }));
-    });
-  }
   for (const mode of ['dark', 'light']) {
     await byRole('button', 'Switch to ' + mode + ' mode').click();
     assert.ok(await contrast(picture) >= 3, mode + ' card');
@@ -2226,4 +2228,65 @@ test('a percentage remains a percentage across a shareable lookup and retains di
   await field.press('Enter');
   await visible(/No match in the loaded indexes/);
   assert.equal(await byRole('heading', 'ADAPALENE').count(), 0);
+});
+
+test('all NADAC charts render when the Orange Book arrives after Analytics and survive resizing', async () => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route('**/data/substitutability.json', async route => {
+    await hold;
+    await route.continue();
+  });
+  try {
+    await go('/results?query=Atorvastatin&type=name');
+    await byRole('tab', 'Analytics').click();
+    await visible(/Loading FDA\/CMS evidence/);
+    await visible('Result distribution');
+  } finally {
+    release();
+  }
+  await visible(/Pharmacy acquisition costs inside each equivalence group/);
+  await page.getByRole('img', { name: /surveyed products from/ }).first().waitFor({ timeout: 4000 });
+  const count = Number((await body()).match(/(\d+) groups among these results/)[1]);
+  assert.ok(count > 1);
+  for (const width of [360, 1330, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const axes = byRole('img', /Logarithmic axis/);
+    const plots = byRole('img', /surveyed products from/);
+    assert.equal(await plots.count(), count);
+    assert.equal(await axes.count(), count);
+    const first = await plots.first().boundingBox();
+    assert.ok(first.width > 190 && first.width < width);
+    await noOverflow();
+  }
+});
+
+test('analytics has navigable headings, readable charts and valid labels in both themes', async () => {
+  await go('/results?query=Atorvastatin&type=name');
+  await byRole('tab', 'Analytics').click();
+  await visible('Chemical space');
+  await byRole('img', /surveyed products from/).first().waitFor();
+  const issues = [];
+  for (const [width, theme] of [[1280, 'light'], [360, 'dark']]) {
+    await page.setViewportSize({ width, height: 850 });
+    const themeButton = byRole('button', 'Switch to ' + theme + ' mode');
+    if (await themeButton.count()) await themeButton.click();
+    await byRole('button', 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode').waitFor();
+    await page.mouse.move(1, 220);
+    await page.keyboard.press('Escape');
+    await byRole('heading', 'Analytics Dashboard').click();
+    const headline = page.getByText(/^[\d,.]+× spread$/).first();
+    const headlineContrast = await contrast(headline, 'text');
+    assert.ok(headlineContrast >= 4.5, theme + ' NADAC range ' + headlineContrast);
+    const markerContrast = await contrast(byRole('img', /surveyed products from/).first(), 'marker');
+    assert.ok(markerContrast >= 3, theme + ' brand marker ' + markerContrast);
+    const violations = await accessibilityIssues();
+    if (violations.length) issues.push([width, violations]);
+    await noOverflow();
+  }
+  assert.deepEqual(issues, []);
+  assert.equal(await page.getByRole('heading', { level: 2, name: 'Analytics Dashboard' }).count(), 1);
+  assert.equal(await page.getByRole('heading', { level: 4, name: 'Chemical space' }).count(), 1);
+  assert.equal(await page.getByRole('heading', { name: /^\d+ compounds?$/i }).count(), 0);
 });

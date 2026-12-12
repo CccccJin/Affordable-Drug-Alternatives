@@ -14,7 +14,7 @@ export const PropertyDistributionChart: React.FC<{ compounds: Compound[]; classN
     <Card className={className} variant="outlined" sx={{ minWidth: 0 }}>
       <CardContent>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 2 }}>
-          <Box><Typography variant="h6">Result distribution</Typography>
+          <Box><Typography variant="h6" component="h4">Result distribution</Typography>
             <Typography variant="body2" color="text.secondary">{label} · {total} compounds</Typography></Box>
           <ToggleButtonGroup size="small" value={property} exclusive onChange={(_, value) => value && setProperty(value)} aria-label="Distribution property">
             <ToggleButton value="similarity">Similarity</ToggleButton>

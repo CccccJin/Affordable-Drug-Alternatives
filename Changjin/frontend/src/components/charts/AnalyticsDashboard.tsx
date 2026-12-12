@@ -84,7 +84,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           textAlign: 'center',
         }}
       >
-        <Typography variant="h6" color="text.secondary" gutterBottom>
+        <Typography variant="h6" component="h2" color="text.secondary" gutterBottom>
           Analytics Dashboard
         </Typography>
         <Typography variant="body2" color="text.secondary">
@@ -96,7 +96,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
 
   return (
     <Box className={className}>
-      <Typography variant="h5" gutterBottom sx={{ mb: 3 }}>
+      <Typography variant="h5" component="h2" gutterBottom sx={{ mb: 3 }}>
         Analytics Dashboard
       </Typography>
 
