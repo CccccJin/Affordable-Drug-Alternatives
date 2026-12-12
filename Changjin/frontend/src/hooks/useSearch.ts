@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import { DEFAULT_SIMILARITY_THRESHOLD, StaticSearchApi } from '../services/api/staticSearchApi';
+import { smilesProblem } from '../services/search/smiles';
 import { properties, readFilters } from '../services/search/propertyFilters';
 import type { PropertyFilters } from '../types/api';
 
@@ -22,7 +23,12 @@ export interface StructureSearch {
   filters: PropertyFilters;
 }
 type SearchLink =
-  | { error: string; title: string; action?: { label: string; params: URLSearchParams } }
+  | {
+      error: string;
+      title: string;
+      draft?: StructureSearch;
+      action?: { label: string; params: URLSearchParams };
+    }
   | StructureSearch;
 
 /** An incomplete or ambiguous link must not start a different search. */
@@ -56,6 +62,9 @@ export function readSearchLink(params: URLSearchParams): SearchLink {
       },
     };
   }
+  const error = searchType === 'smiles' && smilesProblem(query);
+  if (error)
+    return { error, title: 'Check the SMILES string', draft: { query, searchType, filters } };
   if (mode === 'true') {
     return {
       title: 'ChemBERTa search is not available on this site',

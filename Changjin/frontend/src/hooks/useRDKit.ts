@@ -1,5 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { rdkitService, type MoleculeProperties, type RDKitSVGOptions } from '../services/rdkit/rdkitService';
+import { useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  rdkitService,
+  type MoleculeProperties,
+  type RDKitSVGOptions,
+} from '../services/rdkit/rdkitService';
 
 export type { RDKitSVGOptions };
 
@@ -13,53 +18,22 @@ export interface UseRDKitReturn {
 }
 
 export const useRDKit = (): UseRDKitReturn => {
-  const [isLoaded, setIsLoaded] = useState(rdkitService.isLoaded());
-  const [isLoading, setIsLoading] = useState(!rdkitService.isLoaded());
-  const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const loadRDKit = useCallback(async () => {
-    if (rdkitService.isLoaded()) {
-      if (mountedRef.current) {
-        setIsLoaded(true);
-        setIsLoading(false);
-      }
-      return;
-    }
-
-    if (mountedRef.current) {
-      setIsLoading(true);
-      setError(null);
-    }
-
-    try {
+  // All cards and the detail dialog observe a single request. Retrying one
+  // failed drawing wakes every mounted viewer without another corpus scan.
+  const request = useQuery({
+    queryKey: ['rdkit'],
+    queryFn: async () => {
       await rdkitService.loadRDKit();
-      if (mountedRef.current) {
-        setIsLoaded(true);
-        setError(null);
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load RDKit';
-      console.error('RDKit loading failed:', err);
-      if (mountedRef.current) setError(message);
-    } finally {
-      // Always clear the spinner, success or failure — otherwise the molecule
-      // viewer spins forever.
-      if (mountedRef.current) setIsLoading(false);
-    }
-  }, []);
+      return true;
+    },
+    staleTime: Infinity,
+    retry: false,
+    retryOnMount: false,
+    refetchOnWindowFocus: false,
+  });
 
   const getMoleculeSVG = useCallback(
     async (smiles: string, options?: RDKitSVGOptions): Promise<string> => {
-      await rdkitService.loadRDKit();
-
       const molecule = await rdkitService.getMolecule(smiles);
       try {
         return rdkitService.getSVG(molecule, options);
@@ -71,8 +45,6 @@ export const useRDKit = (): UseRDKitReturn => {
   );
 
   const getMoleculeProperties = useCallback(async (smiles: string): Promise<MoleculeProperties> => {
-    await rdkitService.loadRDKit();
-
     const molecule = await rdkitService.getMolecule(smiles);
     try {
       return rdkitService.getProperties(molecule);
@@ -81,18 +53,13 @@ export const useRDKit = (): UseRDKitReturn => {
     }
   }, []);
 
-  // Kick off the (shared, de-duplicated) module load on first use.
-  useEffect(() => {
-    if (!rdkitService.isLoaded()) {
-      loadRDKit();
-    }
-  }, [loadRDKit]);
-
   return {
-    isLoading,
-    isLoaded,
-    error,
-    loadRDKit,
+    isLoading: request.isFetching,
+    isLoaded: rdkitService.isLoaded() || request.isSuccess,
+    error: request.error?.message ?? null,
+    loadRDKit: async () => {
+      await request.refetch();
+    },
     getMoleculeSVG,
     getMoleculeProperties,
   };

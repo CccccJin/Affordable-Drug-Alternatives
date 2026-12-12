@@ -23,6 +23,7 @@ import type {
   PostProcessingResult,
   PropertyFilters,
 } from '../../types/api';
+import { smilesProblem } from '../search/smiles';
 import { filterProblem } from '../search/propertyFilters';
 import { readSnapshotJson } from './release.ts';
 import { InvalidSmilesError, rdkitService } from '../rdkit/rdkitService';
@@ -537,6 +538,8 @@ export class StaticSearchApi {
     const maxResults = request.max_results ?? 50;
     const text = ('name' in request ? request.name : request.smiles).trim();
     if (!text) throw new RangeError('Enter a SMILES string or compound name.');
+    const invalidStructure = 'structureOnly' in request && request.structureOnly && smilesProblem(text);
+    if (invalidStructure) throw new RangeError(invalidStructure);
     if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
       throw new RangeError('The similarity threshold must be between 0 and 1.');
     }

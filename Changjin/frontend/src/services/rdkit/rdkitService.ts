@@ -4,10 +4,13 @@
 // factory `window.initRDKitModule()` that returns a promise resolving to the
 // module. The factory must be called (and awaited) before any molecule can be
 // built.
+import { smilesProblem } from '../search/smiles';
+
+declare const __RDKIT_INTEGRITY__: { js: string; wasm: string };
+
 declare global {
   interface Window {
-    RDKit?: RDKitInstance;
-    initRDKitModule?: (options?: { locateFile?: (file: string) => string }) => Promise<RDKitInstance>;
+    initRDKitModule?: (options: { wasmBinary: Uint8Array }) => Promise<RDKitInstance>;
   }
 }
 
@@ -82,35 +85,21 @@ export class InvalidSmilesError extends Error {
   }
 }
 
-/** Where to fetch RDKit from: local copy first, CDNs only as a fallback. */
-const RDKIT_SOURCES: { js: string; wasmDir: string }[] = [
-  {
-    js: new URL('rdkit/RDKit_minimal.js', document.baseURI).href,
-    wasmDir: new URL('rdkit/', document.baseURI).href,
-  },
-  {
-    js: 'https://unpkg.com/@rdkit/rdkit@2025.3.4-1.0.0/dist/RDKit_minimal.js',
-    wasmDir: 'https://unpkg.com/@rdkit/rdkit@2025.3.4-1.0.0/dist/',
-  },
-  {
-    js: 'https://cdn.jsdelivr.net/npm/@rdkit/rdkit@2025.3.4-1.0.0/dist/RDKit_minimal.js',
-    wasmDir: 'https://cdn.jsdelivr.net/npm/@rdkit/rdkit@2025.3.4-1.0.0/dist/',
-  },
-];
-
-/** Hard cap per source so a stalled request can never hang the spinner. */
+// Keep the molecule renderer on the site origin, including during outages.
+const scriptUrl = new URL('rdkit/RDKit_minimal.js', document.baseURI);
+const wasmUrl = new URL('rdkit/RDKit_minimal.wasm', document.baseURI);
 const SCRIPT_TIMEOUT_MS = 20000;
 const INIT_TIMEOUT_MS = 45000;
 
-const withTimeout = <T,>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
+const withTimeout = <T>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), ms);
     promise.then(
-      (value) => {
+      value => {
         clearTimeout(timer);
         resolve(value);
       },
-      (error) => {
+      error => {
         clearTimeout(timer);
         reject(error);
       }
@@ -120,6 +109,7 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, message: string): Prom
 
 class RDKitServiceImpl {
   private rdkit: RDKitInstance | null = null;
+  private attempts = 0;
   private loadPromise: Promise<RDKitInstance> | null = null;
 
   isLoaded(): boolean {
@@ -132,7 +122,8 @@ class RDKitServiceImpl {
     // for RDKit at once, but only one download/init should happen.
     if (this.loadPromise) return this.loadPromise;
 
-    this.loadPromise = this.loadFromSources().catch((error) => {
+    this.attempts += 1;
+    this.loadPromise = this.loadLocalModule().catch(error => {
       // Allow a later retry instead of caching the rejection forever.
       this.loadPromise = null;
       throw error;
@@ -141,81 +132,58 @@ class RDKitServiceImpl {
     return this.loadPromise;
   }
 
-  private async loadFromSources(): Promise<RDKitInstance> {
-    if (window.RDKit && typeof window.RDKit.get_mol === 'function') {
-      this.rdkit = window.RDKit;
-      return this.rdkit;
-    }
-
-    let lastError: unknown = new Error('No RDKit source configured');
-
-    for (const source of RDKIT_SOURCES) {
-      try {
-        await withTimeout(
-          this.loadScript(source.js),
-          SCRIPT_TIMEOUT_MS,
-          `Timed out loading ${source.js}`
-        );
-
-        if (typeof window.initRDKitModule !== 'function') {
-          throw new Error('initRDKitModule was not defined by the RDKit script');
-        }
-
-        const instance = await withTimeout(
-          window.initRDKitModule({ locateFile: (file: string) => `${source.wasmDir}${file}` }),
-          INIT_TIMEOUT_MS,
-          'Timed out initialising the RDKit WASM module'
-        );
-
-        if (!instance || typeof instance.get_mol !== 'function') {
-          throw new Error('RDKit module initialised without get_mol()');
-        }
-
-        this.rdkit = instance;
-        window.RDKit = instance;
-        return instance;
-      } catch (error) {
-        console.warn(`RDKit unavailable from ${source.js}:`, error);
-        lastError = error;
+  private async loadLocalModule(): Promise<RDKitInstance> {
+    try {
+      if (typeof window.initRDKitModule !== 'function') {
+        await this.loadScript();
       }
+      if (typeof window.initRDKitModule !== 'function') throw new Error('Missing RDKit factory.');
+      const response = await fetch(wasmUrl, {
+        cache: this.attempts === 1 ? 'no-cache' : 'reload',
+        integrity: __RDKIT_INTEGRITY__.wasm,
+        signal: AbortSignal.timeout(INIT_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error('Could not load RDKit WASM.');
+      const wasmBinary = new Uint8Array(await response.arrayBuffer());
+      const instance = await withTimeout(
+        window.initRDKitModule({ wasmBinary }),
+        INIT_TIMEOUT_MS,
+        'RDKit took too long to initialize.'
+      );
+      if (!instance || typeof instance.get_mol !== 'function')
+        throw new Error('Invalid RDKit module.');
+      this.rdkit = instance;
+      return instance;
+    } catch {
+      throw new Error('Cannot load RDKit from this site. Check the connection and try again.');
     }
-
-    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
-  private loadScript(url: string): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      if (typeof window.initRDKitModule === 'function') {
-        resolve();
-        return;
-      }
-
-      const existing = document.querySelector<HTMLScriptElement>(`script[data-rdkit-src="${url}"]`);
-      if (existing) {
-        existing.addEventListener('load', () => resolve(), { once: true });
-        existing.addEventListener('error', () => reject(new Error(`Failed to load ${url}`)), {
-          once: true,
-        });
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = url;
-      script.async = true;
-      script.dataset.rdkitSrc = url;
-      script.onload = () => resolve();
-      script.onerror = () => {
-        script.remove();
-        reject(new Error(`Failed to load ${url}`));
-      };
-      document.head.appendChild(script);
-    });
+  private loadScript(): Promise<void> {
+    const script = document.createElement('script');
+    // After a digest mismatch a conditional request can reuse the same
+    // invalid cached response on a 304. Give a manual retry a fresh URL.
+    const url = new URL(scriptUrl);
+    if (this.attempts > 1) url.searchParams.set('retry', String(Date.now()));
+    script.src = url.href;
+    script.integrity = __RDKIT_INTEGRITY__.js;
+    script.async = true;
+    return withTimeout(
+      new Promise<void>((resolve, reject) => {
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Could not load the RDKit script.'));
+        document.head.appendChild(script);
+      }),
+      SCRIPT_TIMEOUT_MS,
+      'The RDKit script timed out.'
+    ).finally(() => script.remove());
   }
 
   async getMolecule(smiles: string): Promise<RDKitMolecule> {
+    if (smilesProblem(smiles) || !smiles.trim()) throw new InvalidSmilesError(smiles);
     const rdkit = this.rdkit ?? (await this.loadRDKit());
 
-    const molecule = rdkit.get_mol(smiles);
+    const molecule = rdkit.get_mol(smiles.trim());
     if (!molecule) {
       throw new InvalidSmilesError(smiles);
     }
@@ -249,7 +217,7 @@ class RDKitServiceImpl {
         // Drop RDKit's opaque white backdrop so the card background shows
         // through. Neutralise the fill rather than deleting the element, which
         // would orphan its closing tag.
-        .replace("fill:#FFFFFF", 'fill:none')
+        .replace('fill:#FFFFFF', 'fill:none')
         .trim()
     );
   }

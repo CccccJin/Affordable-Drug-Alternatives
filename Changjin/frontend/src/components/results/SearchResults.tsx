@@ -52,10 +52,11 @@ export const SearchResults: React.FC = () => {
         to="/search"
         sx={{ mb: 2 }}
         onClick={() => {
-          if ('error' in link) return;
-          dispatch(setQuery(link.query));
-          dispatch(setSearchType(link.searchType));
-          dispatch(setFilters(link.filters));
+          const draft = 'error' in link ? link.draft : link;
+          if (!draft) return;
+          dispatch(setQuery(draft.query));
+          dispatch(setSearchType(draft.searchType));
+          dispatch(setFilters(draft.filters));
         }}
       >
         ← New search

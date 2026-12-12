@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Typography, CircularProgress } from '@mui/material';
+import { Box, Button, Typography, CircularProgress } from '@mui/material';
+import { darken, getContrastRatio, lighten, useTheme } from '@mui/material/styles';
 import { useRDKit } from '../../hooks/useRDKit';
 
 export interface MoleculeViewerProps {
@@ -14,12 +15,25 @@ export interface MoleculeViewerProps {
 
 import type { MoleculeProperties } from '../../services/rdkit/rdkitService';
 
-const placeholderSVG = (w: number, h: number, message: string): string =>
-  `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">
-    <rect width="100%" height="100%" fill="#f8f9fa" stroke="#dee2e6" stroke-width="1" rx="6"/>
-    <text x="${w / 2}" y="${h / 2}" text-anchor="middle" dominant-baseline="middle"
-      font-family="Inter, Arial, sans-serif" font-size="11" fill="#8a8f98">${message}</text>
-  </svg>`;
+// RDKit uses black bonds and fixed atom colors. Preserve its geometry and hue,
+// adjusting lightness when the same ink would disappear against this surface.
+function readableDrawing(svg: string, background: string, dark: boolean): string {
+  const colors = new Map<string, string>();
+  // The surrounding role="img" already names the entire drawing.
+  return svg
+    .replace('<svg', '<svg aria-hidden="true" focusable="false"')
+    .replace(/((?:stroke|fill)[:=]['"]?)(#[a-f\d]{6})/gi, (_, prefix, ink) => {
+      if (!colors.has(ink)) {
+        const tint = dark ? lighten : darken;
+        let color = ink;
+        for (let step = 1; step <= 10 && getContrastRatio(color, background) < 4.5; step++) {
+          color = tint(ink, step / 10);
+        }
+        colors.set(ink, color);
+      }
+      return prefix + colors.get(ink);
+    });
+}
 
 export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
   smiles,
@@ -34,13 +48,19 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
      screen reader announced nothing at all for it. Naming the wrapper and
      letting the paths inherit presentation is the right shape — the individual
      bonds are not separately meaningful, the molecule is. */
-  const structureLabel = label
-    ? `Chemical structure of ${label}`
-    : 'Chemical structure';
-  const { isLoading, isLoaded, error, getMoleculeSVG, getMoleculeProperties } = useRDKit();
+  const structureLabel = label ? `Chemical structure of ${label}` : 'Chemical structure';
+  const { isLoading, isLoaded, error, loadRDKit, getMoleculeSVG, getMoleculeProperties } =
+    useRDKit();
+  const dark = useTheme().palette.mode === 'dark';
+  const background = dark ? '#1E2427' : '#FBFBFA';
+  const [failed, setFailed] = useState(false);
   const [svgContent, setSvgContent] = useState<string>('');
   const [properties, setProperties] = useState<MoleculeProperties | null>(null);
   const [rendering, setRendering] = useState(false);
+  const drawing = React.useMemo(
+    () => readableDrawing(svgContent, background, dark),
+    [svgContent, background, dark]
+  );
 
   useEffect(() => {
     // Nothing to draw yet: don't leave a spinner hanging on an empty SMILES.
@@ -55,6 +75,7 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
 
     let cancelled = false;
     setRendering(true);
+    setFailed(false);
 
     const loadMolecule = async () => {
       try {
@@ -72,7 +93,8 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
       } catch (err) {
         console.error('Error rendering molecule:', err);
         if (!cancelled) {
-          setSvgContent(placeholderSVG(width, height, 'Structure unavailable'));
+          setFailed(true);
+          setSvgContent('');
           setProperties(null);
         }
       } finally {
@@ -89,7 +111,11 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
 
   const frameSx = {
     width,
+    maxWidth: '100%',
     height,
+    backgroundColor: background,
+    // Update the canvas and its SVG inks in the same paint when switching themes.
+    transition: 'none',
     display: 'flex',
     flexDirection: 'column' as const,
     alignItems: 'center',
@@ -97,30 +123,31 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
     borderRadius: 2,
   };
 
-  // RDKit itself failed to load — show a static notice instead of spinning.
   if (error && !isLoaded) {
     return (
-      <Box
-        className={className}
-        sx={frameSx}
-        role="img"
-        aria-label="Structure renderer unavailable"
-        dangerouslySetInnerHTML={{
-          __html: placeholderSVG(width, height, 'Structure renderer unavailable'),
-        }}
-      />
+      <Box className={className} sx={{ ...frameSx, textAlign: 'center' }}>
+        <Typography variant="body2" color="text.primary">
+          Structure renderer unavailable
+        </Typography>
+        <Button size="small" variant="outlined" sx={{ mt: 1 }} onClick={() => void loadRDKit()}>
+          Retry drawings
+        </Button>
+      </Box>
     );
   }
 
-  if (!smiles) {
+  if (!smiles || failed) {
     return (
       <Box
         className={className}
         sx={frameSx}
         role="img"
-        aria-label={label ? `No structure available for ${label}` : 'No structure available'}
-        dangerouslySetInnerHTML={{ __html: placeholderSVG(width, height, 'No structure') }}
-      />
+        aria-label={label ? 'No structure available for ' + label : 'No structure available'}
+      >
+        <Typography variant="body2" color="text.secondary">
+          Structure unavailable
+        </Typography>
+      </Box>
     );
   }
 
@@ -136,15 +163,11 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
   }
 
   return (
-    <Box className={className}>
+    <Box className={className} sx={{ minWidth: 0, maxWidth: '100%' }}>
       <Box
         sx={{
-          width,
-          height,
-          borderRadius: 2,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          ...frameSx,
+          mx: 'auto',
           overflow: 'hidden',
           '& svg': {
             maxWidth: '100%',
@@ -155,7 +178,7 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
         }}
         role="img"
         aria-label={structureLabel}
-        dangerouslySetInnerHTML={{ __html: svgContent }}
+        dangerouslySetInnerHTML={{ __html: drawing }}
       />
 
       {showProperties && properties && (

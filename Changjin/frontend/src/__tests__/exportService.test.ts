@@ -29,7 +29,7 @@ const getMolecule = jest.fn(async (smiles: string) => {
 });
 
 jest.unstable_mockModule('../services/rdkit/rdkitService', () => ({
-  rdkitService: { getMolecule },
+  rdkitService: { getMolecule, loadRDKit: jest.fn(async () => undefined) },
   InvalidSmilesError: class extends Error {},
 }));
 

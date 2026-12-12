@@ -17,6 +17,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import type { RootState } from '../../store/store';
 import { setQuery, setSearchType, setFilters } from '../../store/slices/searchSlice';
+import { smilesProblem } from '../../services/search/smiles';
 import { filterProblem } from '../../services/search/propertyFilters';
 import { searchParamsFor } from '../../hooks/useSearch';
 import { HistoryPreference } from '../history/HistoryPreference';
@@ -31,10 +32,12 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
   const { query, searchType, filters } = useSelector((state: RootState) => state.search);
   const corpusSize = useCorpusSize();
 
+  const invalidStructure = searchType === 'smiles' ? smilesProblem(query) : null;
   const problem = filterProblem(filters);
+  const canSubmit = !!query.trim() && !problem && !invalidStructure;
   const handleSearch = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!query.trim() || problem) return;
+    if (!canSubmit) return;
     navigate('/results?' + searchParamsFor(query, searchType, false, filters), {
       state: { recordSearch: true },
     });
@@ -202,6 +205,8 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
               fullWidth
               label={searchType === 'smiles' ? 'SMILES string' : 'Compound name'}
               value={query}
+              error={!!invalidStructure}
+              helperText={invalidStructure || undefined}
               onChange={event => dispatch(setQuery(event.target.value))}
               slotProps={{
                 htmlInput: { autoComplete: 'off', spellCheck: false, autoCapitalize: 'none', enterKeyHint: 'search' },
@@ -228,7 +233,7 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
               size="large"
               startIcon={<SearchIcon />}
               type="submit"
-              disabled={!query.trim() || !!problem}
+              disabled={!canSubmit}
               fullWidth
               sx={{ py: 1.6, fontSize: '1rem', px: 1.5 }}
             >
@@ -275,7 +280,7 @@ export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
           <Box className="anim-fade-up anim-delay-3">
             <AdvancedPropertyFilters
               filters={filters}
-              canSubmit={!!query.trim() && !problem}
+              canSubmit={canSubmit}
               onFiltersChange={next => dispatch(setFilters(next))}
             />
           </Box>

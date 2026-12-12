@@ -203,19 +203,19 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            borderRadius: 3,
+            borderRadius: '14px',
             backgroundColor:
               theme.palette.mode === 'light'
                 ? '#FBFBFA'
-                : alpha(theme.palette.common.white, 0.03),
+                : '#1E2427',
             border: `1px solid ${theme.palette.divider}`,
             overflow: 'hidden',
           }}
         >
           <MoleculeViewer
             smiles={compound.smiles}
-            width={150}
-            height={100}
+            width={232}
+            height={114}
             label={compound.pref_name || compound.chembl_id}
           />
         </Box>

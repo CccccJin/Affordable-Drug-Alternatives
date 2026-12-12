@@ -1342,3 +1342,160 @@ test('fingerprint ties keep the exact ChEMBL selection first and distinguish a S
   assert.equal(await page.getByText('Query record', { exact: true }).count(), 0);
   await noOverflow();
 });
+
+test('a drawing outage keeps search results local and one retry restores every visible structure', async () => {
+  const external = [];
+  let attempts = 0;
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== new URL(base).origin) {
+      external.push(url.origin);
+      return route.abort();
+    }
+    if (url.pathname.endsWith('RDKit_minimal.js') && ++attempts === 1)
+      return route.fulfill({ status: 503, body: 'maintenance' });
+    return route.continue();
+  });
+  await go('/results?query=CHEMBL1487&type=name');
+  await visible('CHEMBL1487');
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(external, []);
+  assert.equal(attempts, 1);
+  await byRole('button', /Retry drawings/).first().click();
+  await byRole('img', 'Chemical structure of ATORVASTATIN').first().waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.MuiCard-root [role="img"] svg').length === 9);
+  assert.equal(await byRole('button', /Retry drawings/).count(), 0);
+  assert.equal(attempts, 2);
+  assert.deepEqual(external, []);
+});
+
+test('incompatible RDKit files cannot draw or score and can be retried locally without a reload', async () => {
+  let scripts = 0, modules = 0;
+  await page.route('**/rdkit/RDKit_minimal.js*', async route => {
+    if (++scripts !== 1) return route.continue();
+    const response = await route.fetch();
+    // An older script can still run. It must match the build before it executes.
+    await route.fulfill({ response, body: '// different build\n' + await response.text() });
+  });
+  await page.route('**/rdkit/RDKit_minimal.wasm', route => ++modules === 1
+    ? route.fulfill({ status: 200, contentType: 'application/wasm', body: Buffer.alloc(16) })
+    : route.continue());
+  await go('/results?query=CHEMBL1487&type=name');
+  await visible('CHEMBL1487');
+  await page.waitForLoadState('networkidle');
+  assert.equal(modules, 0, 'a modified script must never start the WASM module');
+  const retry = byRole('button', /Retry drawings/).first();
+  const failure = page.waitForRequest(r => r.url().includes('RDKit_minimal.wasm'));
+  await retry.click();
+  await failure;
+  await retry.waitFor();
+  assert.equal(await page.getByRole('img', { name: /Chemical structure/ }).count(), 0);
+  await retry.click();
+  await byRole('img', 'Chemical structure of ATORVASTATIN').first().waitFor();
+  assert.equal(scripts, 2);
+  assert.equal(modules, 2);
+});
+
+test('molecular bonds and atom labels remain legible in both themes and fit in a phone dialog', async () => {
+  await page.setViewportSize({ width: 320, height: 610 });
+  await go('/results?query=CHEMBL1487');
+  const picture = byRole('img', 'Chemical structure of ATORVASTATIN').first();
+  await picture.waitFor();
+  async function contrast(graph) {
+    return graph.evaluate(root => {
+      const rgb = color => color.match(/[\d.]+/g)?.map(Number);
+      const light = values => values.slice(0, 3).reduce((level, channel, index) => {
+        const v = channel / 255;
+        return level + [0.2126, 0.7152, 0.0722][index] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      let a = 0;
+      const surface = [0, 0, 0];
+      for (let el = root; el && a < 1; el = el.parentElement) {
+        const rgba = rgb(getComputedStyle(el).backgroundColor);
+        const opacity = (rgba[3] ?? 1) * (1 - a);
+        for (let i = 0; i < 3; i++) surface[i] += rgba[i] * opacity;
+        a += opacity;
+      }
+      const bg = light(surface);
+      const colors = new Set([...root.querySelectorAll('path')].flatMap(path => {
+        const style = getComputedStyle(path);
+        return [style.fill, style.stroke].filter(c => c !== 'none');
+      }));
+      if (colors.size < 3) return 0;
+      return Math.min(...[...colors].map(c => {
+        const fg = light(rgb(c));
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      }));
+    });
+  }
+  for (const mode of ['dark', 'light']) {
+    await byRole('button', 'Switch to ' + mode + ' mode').click();
+    assert.ok(await contrast(picture) >= 3, mode + ' card');
+    await byRole('button', 'View details').first().click();
+    const dialog = page.getByRole('dialog');
+    const enlarged = dialog.getByRole('img', { name: /Chemical structure of/ });
+    await enlarged.waitFor();
+    assert.equal(await dialog.getByRole('img').count(), 1, 'each drawing has just one accessible name');
+    assert.ok(await contrast(enlarged) >= 3, mode + ' dialog');
+    await dialog.getByRole('table').waitFor();
+    assert.ok(await dialog.locator('.MuiDialogContent-root').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await enlarged.evaluate(el => el.querySelector('svg').getBoundingClientRect().width <= el.parentElement.clientWidth + 1));
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await noOverflow();
+  }
+});
+
+test('SDF generation reports one renderer outage and retry writes every selected ChEMBL record', async () => {
+  let attempts = 0;
+  const path = '**/rdkit/RDKit_minimal.js*';
+  await page.route(path, route => {
+    attempts++;
+    return route.fulfill({ status: 503, body: 'offline' });
+  });
+  await go('/results?query=CHEMBL1487');
+  await byRole('button', /Retry drawings/).first().waitFor();
+  const ids = await page.locator('.MuiCard-root').getByText(/^CHEMBL\d+$/).allInnerTexts();
+  const before = attempts;
+  await byRole('button', 'Export').first().click();
+  await byRole('radio', /SDF/).check();
+  const save = byRole('button', 'Export ' + ids.length + ' compounds');
+  await save.click();
+  await page.getByRole('dialog').getByRole('alert').filter({ hasText: /Cannot load RDKit|No structure could/ }).waitFor();
+  assert.equal(attempts - before, 1);
+  assert.match(await page.getByRole('dialog').innerText(), /Cannot load RDKit/);
+  await page.unroute(path);
+  const pending = page.waitForEvent('download');
+  await save.click();
+  const data = await readFile(await (await pending).path(), 'utf8');
+  const structures = data.split(/^\$\$\$\$\r?\n/gm).filter(Boolean);
+  assert.deepEqual(structures.map(record => record.split('\n')[0]), ids);
+  for (const record of structures) {
+    assert.match(record, /V[23]000[\s\S]*M  END/);
+    assert.match(record, /<Molecular_Weight>\n\d+\.\d+/);
+  }
+});
+
+test('plain SMILES rejects discarded text before scoring but accepts a valid spelling outside the cache', async () => {
+  const downloads = [];
+  page.on('request', r => {
+    if (/\/(?:data|rdkit)\//.test(r.url())) downloads.push(r.url());
+  });
+  await go('/results?type=smiles&query=CCO%20unrelated%20text');
+  await byRole('heading', 'Similar compounds').waitFor();
+  assert.match(await body(), /one plain SMILES string/i);
+  assert.deepEqual(downloads, []);
+  await byRole('link', /New search/).click();
+  await byRole('button', 'SMILES string').click();
+  const field = byRole('textbox', 'SMILES string');
+  await field.fill('C C C');
+  await visible(/one plain SMILES string/i);
+  assert.ok(await byRole('button', 'Search compounds').isDisabled());
+  await field.fill('  CC(=O)Oc1ccccc1C(O)=O  ');
+  await field.press('Enter');
+  await visible('CHEMBL25');
+  const first = page.locator('.MuiCard-root').first();
+  assert.match(await first.innerText(), /VAZALORE\s+CHEMBL25\s+100\.0%/);
+  assert.doesNotMatch(await first.innerText(), /Exact SMILES|Query record/);
+  assert.equal(downloads.filter(url => url.includes('RDKit_minimal.wasm')).length, 1);
+});

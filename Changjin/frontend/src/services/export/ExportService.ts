@@ -130,6 +130,10 @@ export class ExportService {
     const skipped: ExportResult['skipped'] = [];
     const records: string[] = [];
 
+    // A missing renderer affects the entire export. Report that error once
+    // before treating any individual molecule as unparseable.
+    await rdkitService.loadRDKit();
+
     for (const compound of compounds) {
       let molblock: string;
       try {

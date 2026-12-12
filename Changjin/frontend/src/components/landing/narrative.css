@@ -64,7 +64,6 @@ header[data-pill-backdrop='true'] .MuiTypography-caption { color: #415d57; }
 [data-theme='dark'] .pill-search input::placeholder { color: var(--muted); }
 [data-theme='dark'] .pill-search button, [data-theme='dark'] .pill-journey .pill-action { background: #abe3d2; color: #102821; }
 [data-theme='dark'] .pill-search form:focus-within { outline-color: #8bd9bf88; }
-[data-theme='dark'] .pill-structure svg { background: #f1f7f1; border-radius: 8px; }
 
 /* The chapter copy takes its natural height. Keep the controls out of its hit area. */
 .pill-stage-content {
