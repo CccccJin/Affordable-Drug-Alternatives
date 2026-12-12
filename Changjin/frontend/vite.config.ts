@@ -79,5 +79,18 @@ export default defineConfig({
       },
     },
   },
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'retry-page-imports',
+      apply: 'build',
+      // Keep Vite's normal preload graph intact. Only the retry copy of
+      // pageImports uses a fresh URL for the same hashed, local route file.
+      renderDynamicImport({ moduleId, targetModuleId }) {
+        if (targetModuleId && moduleId.endsWith('/pageImports.ts?retry')) {
+          return { left: 'import(', right: " + '?retry=' + Date.now())" }
+        }
+      },
+    },
+  ],
 })

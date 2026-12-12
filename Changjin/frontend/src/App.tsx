@@ -8,21 +8,35 @@ import { MainLayout } from './components/layout/MainLayout';
 import { ScrollNarrative } from './components/landing/ScrollNarrative';
 import { WhenVisible } from './components/common/WhenVisible';
 import { LoadBoundary, SectionUnavailable } from './components/common/LoadBoundary';
+import { pages } from './pageImports';
+import { pages as retry } from './pageImports?retry';
 
 // Show a route as soon as its module resolves. A delayed Suspense reveal
 // otherwise postpones the page's first data request, even with a warm cache.
-function routePage<Props extends object>(load: () => Promise<ComponentType<Props>>) {
+function routePage<Props extends object>(
+  load: () => Promise<ComponentType<Props>>,
+  reload: () => Promise<ComponentType<Props>>
+) {
   let ready: ComponentType<Props> | undefined;
+  let failed = false;
   return function Page(props: Props) {
     const [View, setView] = useState(() => ready);
     const [failure, setFailure] = useState<unknown>();
     useEffect(() => {
       if (View) return;
       let current = true;
-      load().then(component => {
+      // WebKit and Firefox can remember rejected imports, even after Back.
+      // Retry only on a new visit or an explicit document reload.
+      const request = failed ? reload() : load().catch(error => {
+        const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+        if (navigation?.type === 'reload') return reload();
+        throw error;
+      });
+      request.then(component => {
         ready = component;
         if (current) setView(() => component);
       }, error => {
+        failed = true;
         if (current) setFailure(error);
       });
       return () => { current = false; };
@@ -32,12 +46,11 @@ function routePage<Props extends object>(load: () => Promise<ComponentType<Props
   };
 }
 
-const SearchForm = routePage(() => import('./components/search/SearchForm').then(m => m.SearchForm));
-const SearchResults = routePage(() => import('./components/results/SearchResults').then(m => m.SearchResults));
-const CheaperAlternatives = routePage(() =>
-  import('./components/alternatives/CheaperAlternatives').then(m => m.CheaperAlternatives));
-const History = routePage(() => import('./components/history/History').then(m => m.History));
-const NotFound = routePage(() => import('./components/layout/NotFound').then(m => m.NotFound));
+const SearchForm = routePage(pages.search, retry.search);
+const SearchResults = routePage(pages.results, retry.results);
+const CheaperAlternatives = routePage(pages.alternatives, retry.alternatives);
+const History = routePage(pages.history, retry.history);
+const NotFound = routePage(pages.notFound, retry.notFound);
 
 /** Shown while a route chunk arrives. Sized to hold the fold steady. */
 const RouteFallback = () => (
