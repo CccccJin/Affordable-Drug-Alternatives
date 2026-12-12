@@ -154,7 +154,11 @@ export const MoleculeViewer: React.FC<MoleculeViewerProps> = ({
   if (isLoading || rendering || !svgContent) {
     return (
       <Box className={className} sx={frameSx}>
-        <CircularProgress size={28} sx={{ mb: 1.5 }} />
+        <CircularProgress
+          size={28}
+          sx={{ mb: 1.5 }}
+          aria-label={label ? 'Loading structure of ' + label : 'Loading structure'}
+        />
         <Typography variant="caption" color="text.secondary">
           Loading structure…
         </Typography>

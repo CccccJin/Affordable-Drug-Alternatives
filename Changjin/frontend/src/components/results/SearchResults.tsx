@@ -328,7 +328,7 @@ function ResultViews({ query, searchType, filters }: StructureSearch) {
           <Suspense
             fallback={
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-                <CircularProgress size={24} />
+                <CircularProgress size={24} aria-label="Loading analytics" />
               </Box>
             }
           >

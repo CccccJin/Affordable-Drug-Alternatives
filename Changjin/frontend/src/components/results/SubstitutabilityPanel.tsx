@@ -23,7 +23,7 @@ export const SubstitutabilityPanel: React.FC<SubstitutabilityPanelProps> = ({ co
 
       {result.status === 'loading' && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 2 }}>
-          <CircularProgress size={18} />
+          <CircularProgress size={18} aria-label="Loading FDA records" />
           <Typography variant="body2" color="text.secondary">
             Loading FDA equivalence data&hellip;
           </Typography>

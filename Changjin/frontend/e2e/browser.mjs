@@ -2749,3 +2749,26 @@ test('the structure form gives its actual corpus size without a data request bef
   assert.ok((await body()).includes(records.toLocaleString('en-US') + ' named'));
   assert.deepEqual(resources, []);
 });
+
+test('slow structure drawings identify their compounds while the list remains usable', async () => {
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  await page.route('**/rdkit/RDKit_minimal.js*', async route => {
+    await delay;
+    await route.continue();
+  });
+  try {
+    await go('/results?query=Aspirin&type=name');
+    await visible('CHEMBL25');
+    const loading = page.getByRole('progressbar');
+    await loading.first().waitFor();
+    assert.equal(await byRole('progressbar', /Loading structure of VAZALORE/).count(), 1);
+    assert.equal(await byRole('progressbar', '').count(), 0);
+    await byRole('textbox', /Filter these results/).fill('VAZALORE');
+    assert.equal(await loading.count(), 1);
+  } finally {
+    release();
+  }
+  await byRole('img', 'Chemical structure of VAZALORE').waitFor();
+  assert.equal(await page.getByRole('progressbar').count(), 0);
+});

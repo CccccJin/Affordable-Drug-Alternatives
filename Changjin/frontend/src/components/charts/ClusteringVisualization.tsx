@@ -269,7 +269,9 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
             <Box sx={{ height: 400, mb: 2 }}>
               {!space ? (
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, height: '100%' }}>
-                  {!spaceError && compounds.length > 0 && <CircularProgress size={18} />}
+                  {!spaceError && compounds.length > 0 && (
+                    <CircularProgress size={18} aria-label="Mapping structures" />
+                  )}
                   <Typography variant="body2" color="text.secondary">
                     {spaceError
                       ? 'No projection available.'
