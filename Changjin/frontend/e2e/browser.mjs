@@ -2795,3 +2795,49 @@ test('reopening Analytics after an outage restores the exact filtered set withou
   await compounds.click();
   assert.equal(await byRole('textbox', /Filter these results/).inputValue(), 'VAZALORE');
 });
+
+test('a failed analytics tab can retry in place without losing its search or active filters', async () => {
+  let tries = 0;
+  await page.route(/\/assets\/AnalyticsDashboard-[^/]+\.js(?:\?|$)/, route => ++tries <= 2
+    ? route.fulfill({ status: 503, body: 'unavailable' }) : route.continue());
+  await page.setViewportSize({ width: 320, height: 650 });
+  await go('/results?query=Aspirin&type=name');
+  await byRole('textbox', /Filter these results/).fill('VAZALORE');
+  const compounds = byRole('tab', 'Compounds (1)');
+  await compounds.waitFor();
+  await byRole('tab', 'Analytics').click();
+  const again = byRole('button', 'Retry analytics');
+  for (const attempt of [1, 2]) {
+    await visible(/Analytics could not load/);
+    assert.equal(tries, attempt);
+    assert.equal(await again.count(), 1);
+    await noOverflow();
+    await again.click();
+  }
+  await byRole('heading', 'Analytics Dashboard').waitFor();
+  assert.equal(tries, 3);
+  assert.equal(await again.count(), 0);
+  await compounds.click();
+  assert.equal(await byRole('textbox', /Filter these results/).inputValue(), 'VAZALORE');
+  assert.equal(new URL(page.url()).hash, '#/results?query=Aspirin&type=name');
+});
+
+test('retrying the embedded structure form keeps the unfinished FDA query on the same page', async () => {
+  let tries = 0;
+  await page.route(/\/assets\/SearchForm-[^/]+\.js(?:\?|$)/, route => ++tries === 1
+    ? route.fulfill({ status: 503, body: 'unavailable' }) : route.continue());
+  await page.setViewportSize({ width: 375, height: 720 });
+  await go('/');
+  const field = byRole('search', 'FDA products').getByRole('combobox');
+  await field.fill('Lipitor 20 mg');
+  await page.locator('footer').scrollIntoViewIfNeeded();
+  await visible(/Structure search could not load/);
+  const again = byRole('button', 'Retry structure search');
+  assert.equal(await again.count(), 1);
+  await again.click();
+  await byRole('textbox', 'Compound name').waitFor();
+  assert.equal(tries, 2);
+  assert.equal(await field.inputValue(), 'Lipitor 20 mg');
+  await field.press('Enter');
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+});

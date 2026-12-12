@@ -6,7 +6,7 @@ import { QueryProvider } from './services/api/queryClient';
 import { MainLayout } from './components/layout/MainLayout';
 import { ScrollNarrative } from './components/landing/ScrollNarrative';
 import { WhenVisible } from './components/common/WhenVisible';
-import { LoadBoundary, SectionUnavailable } from './components/common/LoadBoundary';
+import { LoadBoundary } from './components/common/LoadBoundary';
 import { pages } from './pageImports';
 import { pages as retry } from './pageImports?retry';
 
@@ -26,9 +26,10 @@ function App() {
               <Route path="/" element={<>
                 <ScrollNarrative />
                 <WhenVisible minHeight={640} rootMargin="800px">
-                  <LoadBoundary fallback={
-                    <SectionUnavailable>Structure search could not load. FDA lookup is still available.</SectionUnavailable>
-                  }>
+                  <LoadBoundary section={{
+                    message: 'Structure search could not load. FDA lookup is still available.',
+                    retryLabel: 'Retry structure search',
+                  }}>
                     <SearchForm embedded />
                   </LoadBoundary>
                 </WhenVisible>

@@ -3,17 +3,7 @@ import { Alert, Button, Stack, Typography } from '@mui/material';
 
 interface Props {
   children: ReactNode;
-  fallback?: ReactNode;
-}
-
-export function SectionUnavailable({ children }: { children: ReactNode }) {
-  return (
-    <Alert severity="warning" action={
-      <Button color="inherit" size="small" onClick={() => window.location.reload()}>Reload page</Button>
-    }>
-      {children}
-    </Alert>
-  );
+  section?: { message: string; retryLabel: string };
 }
 
 /** Keep the navigation usable if a route or optional module fails to render. */
@@ -26,7 +16,19 @@ export class LoadBoundary extends Component<Props> {
 
   render() {
     if (!this.state.failed) return this.props.children;
-    if (this.props.fallback !== undefined) return this.props.fallback;
+    const { section } = this.props;
+    if (section) {
+      return (
+        <Alert severity="warning">
+          <Stack spacing={1} alignItems="flex-start">
+            <Typography variant="body2">{section.message}</Typography>
+            <Button variant="outlined" color="inherit" onClick={() => this.setState({ failed: false })}>
+              {section.retryLabel}
+            </Button>
+          </Stack>
+        </Alert>
+      );
+    }
     return (
       <Stack role="alert" spacing={2} alignItems="flex-start"
         sx={{ py: 8, px: 2, mx: 'auto', maxWidth: '60ch' }}>
