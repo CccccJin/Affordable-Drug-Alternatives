@@ -8,6 +8,12 @@
  */
 export default {
   testEnvironment: 'jsdom',
+  globals: {
+    __FDA_NAMES__: {
+      orange: ['ATORVASTATIN', 'ATORVASTATIN CALCIUM', 'LIPITOR'],
+      purple: ['ADALIMUMAB', 'HUMIRA', 'SEMGLEE'],
+    },
+  },
   setupFilesAfterEnv: ['<rootDir>/src/setupTests.ts'],
   extensionsToTreatAsEsm: ['.ts', '.tsx'],
   transform: {

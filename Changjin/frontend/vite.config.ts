@@ -3,19 +3,26 @@ import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-const compoundSha = createHash('sha256')
-  .update(readFileSync(new URL('./public/data/compounds.json', import.meta.url))).digest('hex')
-if (JSON.parse(readFileSync(new URL('./public/data/synonyms.json', import.meta.url), 'utf8')).compounds_sha256 !== compoundSha) {
-  throw new Error('Run python select_demo_compounds.py --synonyms-only after changing the compound corpus.')
+const fileHashes: Record<string, string> = {}
+const dataBytes = (file: string) => {
+  const bytes = readFileSync(new URL('./public/data/' + file, import.meta.url))
+  fileHashes[file] = createHash('sha256').update(bytes).digest('hex')
+  return bytes
 }
-
 const digest = createHash('sha256')
 for (const file of ['compounds.json', 'fingerprints.bin', 'metadata.json', 'descriptors.json', 'synonyms.json']) {
-  digest.update(readFileSync(new URL('./public/data/' + file, import.meta.url)))
+  const bytes = dataBytes(file)
+  digest.update(bytes)
+  if (file === 'synonyms.json' && JSON.parse(bytes.toString('utf8')).compounds_sha256 !== fileHashes['compounds.json']) {
+    throw new Error('Run python select_demo_compounds.py --synonyms-only after changing the compound corpus.')
+  }
 }
-const snapshots = ['substitutability.json', 'biologics.json', 'atc_classes.json'].map(file =>
-  JSON.parse(readFileSync(new URL('./public/data/' + file, import.meta.url), 'utf8')).meta.snapshot
+
+const releases = ['substitutability.json', 'biologics.json', 'atc_classes.json'].map(file =>
+  JSON.parse(dataBytes(file).toString('utf8'))
 )
+const snapshots = releases.map(data => data.meta.snapshot)
+const [orange, purple] = releases.slice(0, 2).map(data => Object.keys(data.name_index).sort())
 if (!snapshots[0] || new Set(snapshots).size !== 1) {
   throw new Error('Inconsistent FDA/CMS data. Run python refresh_extracts.py in Changjin.')
 }
@@ -23,9 +30,11 @@ if (!snapshots[0] || new Set(snapshots).size !== 1) {
 export default defineConfig({
   base: './',
   define: {
-    __COMPOUNDS_SHA__: JSON.stringify(compoundSha),
+    __COMPOUNDS_SHA__: JSON.stringify(fileHashes['compounds.json']),
     __CORPUS_VERSION__: JSON.stringify(digest.digest('hex').slice(0, 16)),
     __DATA_SNAPSHOT__: JSON.stringify(snapshots[0]),
+    __FDA_NAMES__: JSON.stringify({ orange, purple }),
+    __FILE_HASHES__: JSON.stringify(fileHashes),
   },
   // Keep the shared runtime cacheable across data releases. The WebGL
   // renderer and its math library stay behind the existing lazy import.

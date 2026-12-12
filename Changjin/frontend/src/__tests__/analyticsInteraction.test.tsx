@@ -48,7 +48,7 @@ it('switches the plotted property and exposes exact counts and missing values', 
 
 it('lets users recover when a result filter matches nothing', async () => {
   const clear = jest.fn();
-  render(<ResultsList results={{ count: 0, results: [] }} isLoading={false} error={null} searchQuery="no-match" onSearchQueryChange={clear} />);
+  render(<ResultsList results={{ count: 0, results: [] }} isLoading={false} searchQuery="no-match" onSearchQueryChange={clear} />);
   await userEvent.click(screen.getByRole('button', { name: 'Clear result filter' }));
   expect(clear).toHaveBeenCalledWith('');
 });

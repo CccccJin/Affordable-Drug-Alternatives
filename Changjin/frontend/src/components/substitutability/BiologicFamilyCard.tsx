@@ -5,6 +5,7 @@ import {
   AccordionDetails,
   AccordionSummary,
   Box,
+  Button,
   Chip,
   Paper,
   Table,
@@ -14,11 +15,13 @@ import {
   TableHead,
   TableRow,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
+import { MobileProducts } from './MobileProducts';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { BiologicFamily, BiologicMember } from '../../types/api';
 import { samePresentation, verifiedFollowRule } from '../../services/api/biologicRelationship';
-import { productId } from './groups';
+import { biologicPair, productId } from './groups';
 import { formatAmount, monoCell, numberCell } from './format';
 
 /**
@@ -55,121 +58,172 @@ const relationshipChip = (member: BiologicMember, family: BiologicFamily) => {
   if (!rule || !against || member.referenceProduct !== against) {
     return <Chip label="Reference unverified" size="small" variant="outlined" />;
   }
-  const matched = family.members.some(ref => ref.grade === 'reference' && ref.licenseType === '351(a)'
-    && ref.tradeName === against && ref.blaNumber !== member.blaNumber && ref.productNumber
-    && samePresentation(ref, member));
+  const matched = family.members.some(
+    ref =>
+      ref.grade === 'reference' &&
+      ref.licenseType === '351(a)' &&
+      ref.tradeName === against &&
+      ref.blaNumber !== member.blaNumber &&
+      ref.productNumber &&
+      samePresentation(ref, member)
+  );
   if (!matched) {
-    return <Typography variant="body2">No matching reference presentation in this index.</Typography>;
+    return (
+      <Typography variant="body2">No matching reference presentation in this index.</Typography>
+    );
   }
   const relation = rule === 'A3' ? 'Interchangeable with' : 'Biosimilar to';
-  return <Chip label={`${rule} · ${relation} ${against}`} size="small"
-    variant="outlined" color={rule === 'A3' ? 'success' : 'warning'} />;
+  return (
+    <Chip
+      label={`${rule} · ${relation} ${against}`}
+      size="small"
+      variant="outlined"
+      color={rule === 'A3' ? 'success' : 'warning'}
+    />
+  );
 };
 
-export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ family }) => (
-  <Box sx={{ mb: 4 }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
-      <Chip label="Biologic" size="small" color="primary" sx={{ fontWeight: 600 }} />
-      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-        {family.molecule}
-      </Typography>
-      <Typography variant="body2" color="text.secondary">
-        {family.memberCount} licensed presentation{family.memberCount === 1 ? '' : 's'}
-      </Typography>
-    </Box>
-
-    <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-      Each FDA license finding applies to the named reference product only. A badge requires a
-      matching strength, dosage form, route and device in this index. Review the specific pair
-      with a pharmacist or prescriber.
-    </Typography>
-
-    {family.savings.map(saving => (
-      <Typography key={saving.fromNdc} variant="body2" sx={{ mb: 1 }}>
-        {saving.rule} · {saving.strength} · {saving.device} ·{' '}
-        <strong>{saving.fromName}</strong> ${formatAmount(saving.fromAcquisitionCost)} →{' '}
-        <strong>{saving.toName}</strong> ${formatAmount(saving.toAcquisitionCost)} per{' '}
-        {saving.pricingUnit} — <strong>{saving.savingPercent.toFixed(1)}%</strong>{' '}
-        lower published pharmacy acquisition cost per {saving.pricingUnit}.
-      </Typography>
-    ))}
-
-    <TableContainer component={Paper} variant="outlined">
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            <TableCell>Product</TableCell>
-            <TableCell>Presentation</TableCell>
-            <TableCell>
-              {family.referenceProduct
-                ? `FDA license relationship to ${family.referenceProduct}`
-                : 'FDA license relationship to the reference'}
-            </TableCell>
-            <TableCell sx={numberCell}>NADAC $ / unit</TableCell>
-            <TableCell>Unit</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {family.members.map(member => (
-            <TableRow
-              key={productId(member)}
-              sx={member.grade === 'reference' ? { bgcolor: 'action.hover' } : undefined}
-            >
-              <TableCell>{member.tradeName}
-                <Typography variant="caption" display="block">{productId(member)}</Typography>
-              </TableCell>
-              <TableCell>{member.strength}
-                <Typography variant="caption" display="block">
-                  {member.dosageForm} · {member.route} · {member.device}
-                </Typography>
-              </TableCell>
-              <TableCell>{relationshipChip(member, family)}</TableCell>
-              <TableCell sx={numberCell}>{formatAmount(member.acquisitionCost)}</TableCell>
-              <TableCell>{member.pricingUnit ?? '—'}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </TableContainer>
-
-    {family.followOnsUndetermined && (
-      <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
-        <Typography variant="body2">
-          <strong>B5</strong> · FDA has made no interchangeability determination between
-          the different follow-on licences for {family.referenceProduct}.
+export const BiologicFamilyCard: React.FC<{
+  family: BiologicFamily;
+  onReview?: (first: string, second: string) => void;
+}> = ({ family, onReview }) => {
+  const narrow = useMediaQuery('(max-width: 799px)');
+  return (
+    <Box sx={{ mb: 4 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
+        <Chip label="Biologic" size="small" color="primary" sx={{ fontWeight: 600 }} />
+        <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+          {family.molecule}
         </Typography>
-      </Alert>
-    )}
-
-    {/* Same principle as the Orange Book panel: every claim cites the record it
-        came from, so a reviewer can open the Purple Book at that BLA number. */}
-    <Accordion disableGutters elevation={0} sx={{ bgcolor: 'transparent' }}>
-      <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0 }}>
         <Typography variant="body2" color="text.secondary">
-          Evidence — {family.memberCount} Purple Book records
+          {family.memberCount} licensed presentation{family.memberCount === 1 ? '' : 's'}
         </Typography>
-      </AccordionSummary>
-      <AccordionDetails sx={{ px: 0, pt: 0 }}>
-        <Box component="ul" sx={{ m: 0, pl: 2.5, ...monoCell, fontSize: 12.5 }}>
-          {family.members.map(member => (
-            <Box
-              component="li"
-              key={productId(member)}
-              sx={{ mb: 0.5 }}
-            >
-              {`purplebook.csv · ${productId(member)} · ${member.tradeName} · ${member.applicant} · ${member.licenseType}`}
-              {member.ndc && ` · NDC ${member.ndc} · NADAC effective ${member.effectiveDate}`}
-              {member.referenceProduct ? ` · ref ${member.referenceProduct}` : ''}
-              {member.rule ? ` · license rule ${member.rule}` : ''}
-            </Box>
-          ))}
-        </Box>
-        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-          <a href="https://purplebooksearch.fda.gov/downloads" target="_blank" rel="noreferrer">
-            FDA Purple Book source files
-          </a>
-        </Typography>
-      </AccordionDetails>
-    </Accordion>
-  </Box>
-);
+      </Box>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+        Each FDA license finding applies to the named reference product only. A badge requires a
+        matching strength, dosage form, route and device in this index. Review the specific pair
+        with a pharmacist or prescriber.
+      </Typography>
+
+      {family.savings.map(saving => {
+        const pair = biologicPair(family, saving);
+        if (!pair) return null;
+        return (
+          <Paper key={saving.fromNdc} variant="outlined" sx={{ mb: 2, p: 2 }}>
+            <Typography variant="body2" gutterBottom>
+              {saving.rule} · {saving.strength} · {saving.device}
+            </Typography>
+            <Typography variant="body2">
+              <strong>{saving.fromName}</strong> NADAC ${formatAmount(saving.fromAcquisitionCost)} /{' '}
+              {saving.pricingUnit}
+              {' → '}
+              <strong>{saving.toName}</strong> NADAC ${formatAmount(saving.toAcquisitionCost)} /{' '}
+              {saving.pricingUnit}
+            </Typography>
+            <Typography variant="body2">
+              <strong>{saving.savingPercent.toFixed(1)}%</strong> lower published pharmacy
+              acquisition cost per {saving.pricingUnit}.
+            </Typography>
+            {onReview && (
+              <Button
+                size="small"
+                variant="outlined"
+                sx={{ mt: 1 }}
+                onClick={() => onReview(pair.first, pair.second)}
+              >
+                Review this pair
+              </Button>
+            )}
+          </Paper>
+        );
+      })}
+
+      {narrow ? (
+        <MobileProducts
+          label={'Purple Book products for ' + family.molecule}
+          members={family.members}
+          relationship={member => relationshipChip(member, family)}
+        />
+      ) : (
+        <TableContainer component={Paper} variant="outlined">
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Product</TableCell>
+                <TableCell>Presentation</TableCell>
+                <TableCell>
+                  {family.referenceProduct
+                    ? `FDA license relationship to ${family.referenceProduct}`
+                    : 'FDA license relationship to the reference'}
+                </TableCell>
+                <TableCell sx={numberCell}>NADAC $ / unit</TableCell>
+                <TableCell>Unit</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {family.members.map(member => (
+                <TableRow
+                  key={productId(member)}
+                  sx={member.grade === 'reference' ? { bgcolor: 'action.hover' } : undefined}
+                >
+                  <TableCell>
+                    {member.tradeName}
+                    <Typography variant="caption" display="block">
+                      {productId(member)}
+                    </Typography>
+                  </TableCell>
+                  <TableCell>
+                    {member.strength}
+                    <Typography variant="caption" display="block">
+                      {member.dosageForm} · {member.route} · {member.device}
+                    </Typography>
+                  </TableCell>
+                  <TableCell>{relationshipChip(member, family)}</TableCell>
+                  <TableCell sx={numberCell}>{formatAmount(member.acquisitionCost)}</TableCell>
+                  <TableCell>{member.pricingUnit ?? '—'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+
+      {family.followOnsUndetermined && (
+        <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
+          <Typography variant="body2">
+            <strong>B5</strong> · FDA has made no interchangeability determination between the
+            different follow-on licences for {family.referenceProduct}.
+          </Typography>
+        </Alert>
+      )}
+
+      {/* Same principle as the Orange Book panel: every claim cites the record it
+        came from, so a reviewer can open the Purple Book at that BLA number. */}
+      <Accordion disableGutters elevation={0} sx={{ bgcolor: 'transparent' }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0 }}>
+          <Typography variant="body2" color="text.secondary">
+            Evidence — {family.memberCount} Purple Book records
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails sx={{ px: 0, pt: 0 }}>
+          <Box component="ul" sx={{ m: 0, pl: 2.5, ...monoCell, fontSize: 12.5 }}>
+            {family.members.map(member => (
+              <Box component="li" key={productId(member)} sx={{ mb: 0.5 }}>
+                {`purplebook.csv · ${productId(member)} · ${member.tradeName} · ${member.applicant} · ${member.licenseType}`}
+                {member.ndc && ` · NDC ${member.ndc} · NADAC effective ${member.effectiveDate}`}
+                {member.referenceProduct ? ` · ref ${member.referenceProduct}` : ''}
+                {member.rule ? ` · license rule ${member.rule}` : ''}
+              </Box>
+            ))}
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
+            <a href="https://purplebooksearch.fda.gov/downloads" target="_blank" rel="noreferrer">
+              FDA Purple Book source files
+            </a>
+          </Typography>
+        </AccordionDetails>
+      </Accordion>
+    </Box>
+  );
+};

@@ -1,4 +1,4 @@
-import { releaseInfo, type WireRelease } from './release.ts';
+import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import { switchPair } from '../../components/substitutability/groups.ts';
 import type {
   EquivalenceGroup,
@@ -103,7 +103,7 @@ export const loadSubstitutability = async (): Promise<SubstitutabilityData> => {
     if (!response.ok) {
       throw new Error(`Could not load substitutability data (${response.status})`);
     }
-    const wire = (await response.json()) as WirePayload;
+    const wire = await readSnapshotJson<WirePayload>('substitutability.json', response);
     cache = {
       meta: expandMeta(wire.meta),
       groups: wire.groups.map(expandGroup),

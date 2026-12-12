@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { readSnapshotJson } from '../services/api/release';
 
 /**
  * How many compounds the deployed corpus actually holds.
@@ -18,8 +19,10 @@ export const useCorpusSize = (): number | null => {
   useEffect(() => {
     if (cached !== null) return;
     let cancelled = false;
-    fetch(`${baseUrl()}data/metadata.json`)
-      .then(r => (r.ok ? r.json() : null))
+    fetch(`${baseUrl()}data/metadata.json`, { cache: 'no-cache' })
+      .then(r => r.ok
+        ? readSnapshotJson<{ records: number; fingerprints?: { records: number } }>('metadata.json', r)
+        : null)
       .then(meta => {
         const records = meta?.records ?? meta?.fingerprints?.records ?? null;
         if (!cancelled && typeof records === 'number') {

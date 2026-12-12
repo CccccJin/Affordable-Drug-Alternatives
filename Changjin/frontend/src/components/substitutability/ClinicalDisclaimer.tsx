@@ -1,55 +1,91 @@
-import React from 'react';
-import { Alert, AlertTitle, Typography, Box } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import { dataAge, stalenessWarning } from '../../services/api/dataAge';
 
-/**
- * Structural, not a footnote — the counterpart to `NadacDisclaimer`.
- *
- * A therapeutic-equivalence rating is a regulatory finding about two products
- * considered in the abstract. Rendered next to a price and a large saving
- * figure, it reads to a lay visitor as a recommendation to switch, which it is
- * not and which this tool is in no position to make. This states the limit
- * before the reader reaches the numbers, and points at the authoritative
- * source rather than positioning the page as one.
- */
-export const ClinicalDisclaimer: React.FC<{ generated?: string }> = ({ generated }) => {
-  const warning = generated ? stalenessWarning(dataAge(generated)) : null;
+import type { ReleaseInfo } from '../../types/api';
 
-  return (
-  <Alert severity="info" variant="outlined" sx={{ mb: 3 }}>
-    <AlertTitle sx={{ fontWeight: 700 }}>
-      Reference information — not medical advice
-    </AlertTitle>
-    <Typography variant="body2">Do not start, stop, or change a medication based on this page. Ask a licensed pharmacist or prescriber.</Typography>
-    <Box component="details" sx={{ mt: 1 }}>
-      <Box component="summary" sx={{ cursor: 'pointer', fontSize: '0.8rem' }}>About these records</Box>
-    <Typography variant="body2" sx={{ mb: 1 }}>
-      An FDA
-      therapeutic-equivalence rating describes two products; it is assigned without
-      reference to any individual patient and does not account for a diagnosis,
-      other medications, allergies, or sensitivity to inactive ingredients.
-      Whether a substitution is appropriate in a particular case — and whether
-      state law permits it — is a decision for a licensed pharmacist or prescriber.
-    </Typography>
-    <Typography variant="caption" color="text.secondary">
-      Ratings and pharmacy acquisition costs come from dated extracts of FDA and
-      CMS data. The FDA Orange Book and Purple Book are the authoritative sources; the
-      application number listed for every product lets you check any claim on this
-      page against them directly.
-    </Typography>
-
-    </Box>
-
-    {/* Stated, not implied: a price that is quietly two years old looks exactly
-        like a current one. */}
-    {warning && (
-      <Typography
-        variant="caption"
-        sx={{ mt: 1, display: 'block', fontWeight: 700, color: 'warning.dark' }}
-      >
-        {warning}
-      </Typography>
-    )}
-  </Alert>
-  );
+type SourceMeta = ReleaseInfo & { generated: string };
+const sourceNames: Record<string, string> = {
+  orange_book: 'Orange Book',
+  purple_book: 'Purple Book',
+  nadac: 'CMS NADAC',
+  openfda_ndc: 'openFDA NDC',
+  rxnav: 'RxNav',
 };
+
+function sourceWarning(records: (SourceMeta | undefined)[]) {
+  const dates = new Map<string, string>();
+  for (const record of records) {
+    if (!record) continue;
+    if (!record.sources) dates.set('Extract', record.generated);
+    for (const [name, source] of Object.entries(record.sources ?? {})) {
+      dates.set(name, source.date);
+    }
+  }
+  const flagged = Array.from(dates, ([name, date]) => ({
+    label: (sourceNames[name] ?? name) + ' ' + (name === 'purple_book' ? date.slice(0, 7) : date),
+    age: dataAge(date),
+  }))
+    .filter(({ age }) => stalenessWarning(age))
+    .sort(
+      (a, b) =>
+        Number(b.age.freshness === 'very-stale') - Number(a.age.freshness === 'very-stale') ||
+        b.age.days - a.age.days
+    );
+  if (!flagged.length) return null;
+  return stalenessWarning(
+    flagged[0].age,
+    flagged.map(source => source.label)
+  );
+}
+
+/** Keep the safety message and any source warning before the first amount. */
+export function ClinicalDisclaimer({ records }: { records: (SourceMeta | undefined)[] }) {
+  const warning = sourceWarning(records);
+  return (
+    <Box
+      component="aside"
+      aria-label="Clinical limitations"
+      sx={{ mb: 2, borderLeft: '3px solid', borderColor: 'primary.main', px: 1.5 }}
+    >
+      <Typography component="p" variant="body2" fontWeight={700}>
+        Reference information — not medical advice
+      </Typography>
+      <Typography variant="body2" sx={{ lineHeight: 1.4 }}>
+        Do not start, stop, or change a medication based on this page. Ask a licensed pharmacist or
+        prescriber.
+      </Typography>
+      {warning && (
+        <Typography
+          component="p"
+          variant="caption"
+          sx={{ mt: 0.5, fontWeight: 700, color: 'warning.dark' }}
+        >
+          {warning}
+        </Typography>
+      )}
+      <Box component="details">
+        <Box
+          component="summary"
+          sx={{
+            py: 0.5,
+            width: 'fit-content',
+            cursor: 'pointer',
+            fontSize: '0.8125rem',
+            fontWeight: 600,
+          }}
+        >
+          About these records
+        </Box>
+        <Typography variant="body2" sx={{ my: 0.5 }}>
+          FDA ratings describe products. They cannot account for your diagnosis, other medications,
+          allergies or sensitivity to inactive ingredients. Ask a pharmacist or prescriber about
+          suitability and local rules.
+        </Typography>
+        <Typography variant="body2">
+          Check the application and product numbers in the FDA Orange Book or Purple Book. CMS NADAC
+          describes pharmacy acquisition costs. Your out-of-pocket cost may differ.
+        </Typography>
+      </Box>
+    </Box>
+  );
+}

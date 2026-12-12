@@ -1,7 +1,7 @@
 import React from 'react';
 import { ThemeProvider, CssBaseline, Box, Container } from '@mui/material';
 import { useSelector } from 'react-redux';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import type { RootState } from '../../store/store';
 import { createAppTheme } from '../../styles/theme';
 import { Header } from './Header';
@@ -13,15 +13,26 @@ interface MainLayoutProps {
 
 export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const themeMode = useSelector((state: RootState) => state.ui.theme);
-  const navigate = useNavigate();
   const location = useLocation();
 
   const theme = React.useMemo(() => createAppTheme(themeMode), [themeMode]);
-  const isLanding = location.pathname === '/' || location.pathname === '/search';
-
-  const handleNewSearch = React.useCallback(() => {
-    navigate('/search');
-  }, [navigate]);
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.theme = themeMode;
+    document.documentElement.style.colorScheme = themeMode;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.palette.background.default);
+  }, [theme, themeMode]);
+  const isLanding = location.pathname === '/';
+  React.useLayoutEffect(() => {
+    const label: Record<string, string> = {
+      '/': 'FDA products & structural similarity',
+      '/search': 'Compound search',
+      '/results': 'Structure results',
+      '/alternatives': 'FDA products, ATC & batch review',
+      '/history': 'Search history',
+    };
+    document.title = (label[location.pathname] ?? 'Page not found') + ' · ChemSearch';
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [location.pathname]);
 
   return (
     <ThemeProvider theme={theme}>
@@ -76,7 +87,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
           }}
         />
 
-        <Header onSearchClick={handleNewSearch} />
+        <Header />
 
         <Container
           maxWidth={isLanding ? false : 'lg'}
@@ -86,7 +97,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
             flexGrow: 1,
             width: '100%',
             px: isLanding ? 0 : { xs: 2.5, sm: 4 },
-            py: isLanding ? 0 : { xs: 4, md: 6 },
+            py: isLanding ? 0 : { xs: 2, md: 4 },
           }}
         >
           {children}

@@ -17,8 +17,29 @@ export interface Notification {
   duration?: number;
 }
 
+const storageKey = 'chemsearch-theme';
+
+function initialTheme(): ThemeMode {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (stored === 'light' || stored === 'dark') return stored;
+  } catch {
+    // Storage can be disabled. The system preference still works.
+  }
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
+    ? 'dark' : 'light';
+}
+
+export const rememberTheme = (mode: ThemeMode) => {
+  try {
+    localStorage.setItem(storageKey, mode);
+  } catch {
+    // The in-memory theme remains usable for this tab.
+  }
+};
+
 const initialState: UiState = {
-  theme: 'light',
+  theme: initialTheme(),
   sidebarOpen: false,
   modals: {},
   notifications: [],

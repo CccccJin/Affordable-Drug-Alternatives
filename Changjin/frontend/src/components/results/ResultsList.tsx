@@ -17,11 +17,9 @@ import {
   useTheme,
   alpha,
 } from '@mui/material';
-import {
-  Search as SearchIcon,
-  FileDownloadOutlined as DownloadIcon,
-  ScienceOutlined as ScienceIcon,
-} from '@mui/icons-material';
+import SearchIcon from '@mui/icons-material/Search';
+import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
+import ScienceIcon from '@mui/icons-material/ScienceOutlined';
 import type { SearchResponse, Compound } from '../../types/api';
 import { CompoundCard } from './CompoundCard';
 import { useSubstitutabilitySummaries } from '../../hooks/useSubstitutabilitySummaries';
@@ -31,7 +29,6 @@ import { ExportDialog } from '../export/ExportDialog';
 interface ResultsListProps {
   results: SearchResponse | null;
   isLoading: boolean;
-  error: Error | null;
   onViewDetails?: (compound: Compound) => void;
   currentPage?: number;
   totalPages?: number;
@@ -70,7 +67,6 @@ const formatBytes = (n: number): string => `${(n / 1024 / 1024).toFixed(1)} MB`;
 export const ResultsList: React.FC<ResultsListProps> = ({
   results,
   isLoading,
-  error,
   onViewDetails,
   currentPage = 1,
   onPageChange,
@@ -83,13 +79,13 @@ export const ResultsList: React.FC<ResultsListProps> = ({
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   // null means "export everything on screen"; a compound means just that one.
   const [exportSubject, setExportSubject] = useState<Compound | null>(null);
-  const [onlySubstitutable, setOnlySubstitutable] = useState(false);
+  const [onlyIndexed, setOnlyIndexed] = useState(false);
 
   const shown = results?.results ?? [];
   const summaries = useSubstitutabilitySummaries(shown);
   const corpusProgress = useCorpusProgress();
   const withData = shown.filter(c => summaries.has(c.chembl_id));
-  const visible = onlySubstitutable ? withData : shown;
+  const visible = onlyIndexed ? withData : shown;
 
   const pageCount = Math.ceil(visible.length / 20);
   const page = Math.min(currentPage, Math.max(1, pageCount));
@@ -126,20 +122,6 @@ export const ResultsList: React.FC<ResultsListProps> = ({
     );
   }
 
-  // Error state
-  if (error) {
-    return (
-      <Alert severity="error" sx={{ mb: 3 }}>
-        <Typography variant="subtitle2" gutterBottom>
-          Search failed
-        </Typography>
-        <Typography variant="body2">
-          {error.message || 'An error occurred while searching for compounds.'}
-        </Typography>
-      </Alert>
-    );
-  }
-
   // No results state
   if (!results || results.count === 0) {
     return (
@@ -168,7 +150,7 @@ export const ResultsList: React.FC<ResultsListProps> = ({
         >
           <ScienceIcon sx={{ fontSize: 34 }} />
         </Box>
-        <Typography variant="h5" gutterBottom>
+        <Typography variant="h5" component="h2" gutterBottom>
           {searchQuery ? 'No matches in these results' : 'No compounds found'}
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420 }}>
@@ -203,9 +185,9 @@ export const ResultsList: React.FC<ResultsListProps> = ({
       >
         <Typography variant="body2" color="text.secondary">
           <Box component="strong" sx={{ color: 'text.primary', fontWeight: 700 }}>
-            {results.count}
+            {visible.length}
           </Box>{' '}
-          {results.count === 1 ? 'compound' : 'compounds'} found
+          {visible.length === 1 ? 'compound' : 'compounds'} {onlyIndexed ? 'shown' : 'found'}
         </Typography>
 
         <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -231,9 +213,10 @@ export const ResultsList: React.FC<ResultsListProps> = ({
           />
 
           <FormControl size="small" sx={{ minWidth: 170 }}>
-            <InputLabel>Sort by</InputLabel>
+            <InputLabel id="sort-results">Sort by</InputLabel>
             <Select
               value={sortBy}
+              labelId="sort-results"
               label="Sort by"
               onChange={(event) => onSortChange?.(event.target.value)}
             >
@@ -257,31 +240,18 @@ export const ResultsList: React.FC<ResultsListProps> = ({
         </Box>
       </Box>
 
-      {/* Answers "which of these can I actually swap?" before the reader has to
-          open anything. Hidden when none of the results carry FDA data, where a
-          banner reading "0 of 40" is noise rather than an offer. */}
-      {withData.length > 0 && (
-        <Alert
-          severity="success"
-          variant="outlined"
-          sx={{ mb: 3 }}
-          action={
-            <Button
-              size="small"
-              onClick={() => { setOnlySubstitutable(v => !v); onPageChange?.(1); }}
-              sx={{ whiteSpace: 'nowrap' }}
-            >
-              {onlySubstitutable ? 'Show all results' : 'Show only these'}
-            </Button>
-          }
-        >
-          <Typography variant="body2">
-            <strong>{withData.length}</strong> of {shown.length} result
-            {shown.length === 1 ? '' : 's'} {withData.length === 1 ? 'has' : 'have'} an
-            FDA-rated equivalent — the cards below say what a pharmacist may do and
-            what it saves.
+      {(withData.length > 0 || onlyIndexed) && (
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5,
+          px: 2, py: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, mb: 3 }}>
+          <Typography variant="body2" sx={{ flex: '1 1 280px' }}>
+            <strong>{withData.length}</strong> of {shown.length} compound names also appear in the FDA indexes.
+            {' '}Name matches do not establish equivalence. Select two products to check their FDA records.
           </Typography>
-        </Alert>
+          <Button size="small" variant="outlined" aria-pressed={onlyIndexed}
+            onClick={() => { setOnlyIndexed(v => !v); onPageChange?.(1); }}>
+            {onlyIndexed ? 'Show all results' : 'Only names in FDA indexes'}
+          </Button>
+        </Box>
       )}
 
       {/* Results Grid */}

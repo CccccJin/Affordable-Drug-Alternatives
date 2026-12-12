@@ -115,3 +115,25 @@ it('does not show drug-class suggestions on the FDA landing page', async () => {
   await screen.findByText(/1 Orange Book groups/);
   expect(screen.queryByText('Same drug class')).toBeNull();
 });
+
+it('opens the exact two products and package evidence behind a summary in one step', async () => {
+  show('/alternatives?drug=brand%2020mg');
+  await screen.findByText(/1 equivalence group for/i);
+  fireEvent.click(screen.getByRole('button', { name: 'Review this pair' }));
+  const records = await screen.findByRole('table', { name: 'Selected products' });
+  expect(records).toHaveTextContent('00001000101');
+  expect(records).toHaveTextContent('00002000101');
+  expect(screen.getByLabelText('First product')).toHaveValue('NDA001222/003');
+  expect(screen.getByLabelText('Second product')).toHaveValue('ANDA100012/001');
+  expect(screen.getByText(/22.0% higher than the first/i)).toBeVisible();
+});
+
+it('can swap the selected products and reverses the comparison basis exactly once', async () => {
+  show('/alternatives?drug=brand&first=NDA001222%2F003&second=ANDA100012%2F001&snapshot=fixture123');
+  await screen.findByText(/22.0% higher than the first/i);
+  fireEvent.click(screen.getByRole('button', { name: 'Swap products' }));
+  expect(await screen.findByText(/18.0% lower than the first/i)).toBeVisible();
+  expect(screen.getByLabelText('First product')).toHaveValue('ANDA100012/001');
+  expect(screen.getByLabelText('Second product')).toHaveValue('NDA001222/003');
+  expect(screen.queryByText(/higher than the first/i)).not.toBeInTheDocument();
+});

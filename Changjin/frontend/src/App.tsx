@@ -5,17 +5,11 @@ import { Box, CircularProgress } from '@mui/material';
 import { store } from './store/store';
 import { QueryProvider } from './services/api/queryClient';
 import { MainLayout } from './components/layout/MainLayout';
-import { SearchForm } from './components/search/SearchForm';
+import { ScrollNarrative } from './components/landing/ScrollNarrative';
+import { WhenVisible } from './components/common/WhenVisible';
 
-/**
- * Every route but the landing one is split out.
- *
- * The build was a single 1,073 KB chunk, so a visitor who only ever searched
- * still downloaded the alternatives page, the history view and — through the
- * chart components — the whole of recharts. SearchForm stays eager because it
- * *is* the first paint; splitting it would only add a round trip before
- * anything appears.
- */
+const SearchForm = lazy(() =>
+  import('./components/search/SearchForm').then(m => ({ default: m.SearchForm })));
 const SearchResults = lazy(() =>
   import('./components/results/SearchResults').then(m => ({ default: m.SearchResults })));
 const CheaperAlternatives = lazy(() =>
@@ -27,8 +21,8 @@ const NotFound = lazy(() =>
 
 /** Shown while a route chunk arrives. Sized to hold the fold steady. */
 const RouteFallback = () => (
-  <Box sx={{ display: 'flex', justifyContent: 'center', py: 12 }}>
-    <CircularProgress size={28} />
+  <Box role="status" aria-label="Loading page" sx={{ display: 'flex', justifyContent: 'center', minHeight: '90svh', py: 12 }}>
+    <CircularProgress size={28} aria-label="Loading page" />
   </Box>
 );
 
@@ -40,7 +34,14 @@ function App() {
           <MainLayout>
             <Suspense fallback={<RouteFallback />}>
               <Routes>
-                <Route path="/" element={<SearchForm />} />
+                <Route path="/" element={<>
+                  <ScrollNarrative />
+                  <WhenVisible minHeight={640} rootMargin="800px">
+                    <Suspense fallback={<RouteFallback />}>
+                      <SearchForm embedded />
+                    </Suspense>
+                  </WhenVisible>
+                </>} />
                 <Route path="/search" element={<SearchForm />} />
                 <Route path="/results" element={<SearchResults />} />
                 <Route path="/alternatives" element={<CheaperAlternatives />} />

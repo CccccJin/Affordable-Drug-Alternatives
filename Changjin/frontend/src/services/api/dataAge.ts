@@ -53,17 +53,18 @@ export const dataAge = (generated: string, now: Date = new Date()): DataAge => {
 };
 
 /** What to tell the reader, or null while the extract is still current. */
-export const stalenessWarning = (age: DataAge): string | null => {
+export const stalenessWarning = (age: DataAge, sources?: string[]): string | null => {
+  const details = sources?.length ? sources.join(' · ') + '. ' : '';
   if (age.freshness === 'fresh') {
     return age.days < 60 ? null
-      : 'The oldest source is ' + age.label + '. Check the source dates below before using these records.';
+      : details + 'The oldest source is ' + age.label + '. Check the source dates before using these records.';
   }
   const severity =
     age.freshness === 'very-stale'
       ? 'These records should not be relied on until the source dates have been verified.'
       : 'Pharmacy acquisition costs may have changed.';
   return (
-    `The oldest source is ${age.label}. CMS republishes NADAC weekly and FDA revises ` +
+    details + `The oldest source is ${age.label}. CMS republishes NADAC weekly and FDA revises ` +
     `the Orange Book monthly. ${severity}`
   );
 };

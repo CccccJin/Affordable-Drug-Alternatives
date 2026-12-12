@@ -1,4 +1,4 @@
-import { releaseInfo, type WireRelease } from './release.ts';
+import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import type { AtcClass, AtcData, AtcMember, RuleEntry } from '../../types/api';
 
 /**
@@ -64,7 +64,7 @@ export const loadAtcClasses = async (): Promise<AtcData> => {
     if (!response.ok) {
       throw new Error(`Could not load ATC class data (${response.status})`);
     }
-    const wire = (await response.json()) as WirePayload;
+    const wire = await readSnapshotJson<WirePayload>('atc_classes.json', response);
     cache = {
       meta: {
         ...releaseInfo(wire.meta),

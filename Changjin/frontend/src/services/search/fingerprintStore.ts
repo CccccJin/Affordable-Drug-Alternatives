@@ -17,6 +17,8 @@
  * byte-popcounts, well under a frame.
  */
 
+import { readSnapshotJson, verifyRelease } from '../api/release.ts';
+
 // Population count per byte value. A 256-entry table beats bit-twiddling here
 // because the inner loop is byte-wise anyway.
 const POPCOUNT = new Uint8Array(256);
@@ -122,7 +124,7 @@ const report = (progress: LoadProgress): void => {
 const readWithProgress = async (
   response: Response,
   onProgress: (loaded: number, total: number) => void
-): Promise<Uint8Array> => {
+): Promise<Uint8Array<ArrayBuffer>> => {
   // Both guards are for shapes a real `Response` always has and a stand-in may
   // not: 24 existing tests supply a body with no `headers`, and reading through
   // them unguarded turned a progress feature into a search outage.
@@ -158,15 +160,15 @@ const fetchCorpus = async (): Promise<FingerprintCorpus> => {
   // blob it names cost an extra round trip on the critical path of every
   // search, to learn a filename that has never changed.
   const [metadataResponse, binaryResponse] = await Promise.all([
-    fetch(`${baseUrl()}data/metadata.json`),
-    fetch(`${baseUrl()}data/${DEFAULT_BLOB}`),
+    fetch(`${baseUrl()}data/metadata.json`, { cache: 'no-cache' }),
+    fetch(`${baseUrl()}data/${DEFAULT_BLOB}`, { cache: 'no-cache' }),
   ]);
 
   if (!metadataResponse.ok) {
     throw new Error(`Could not load fingerprint metadata (${metadataResponse.status})`);
   }
 
-  const descriptor = ((await metadataResponse.json()) as MetadataPayload).fingerprints;
+  const descriptor = (await readSnapshotJson<MetadataPayload>('metadata.json', metadataResponse)).fingerprints;
   if (!descriptor) {
     throw new Error(
       'metadata.json has no "fingerprints" section — run `python export_demo_fingerprints.py`'
@@ -195,6 +197,8 @@ const fetchCorpus = async (): Promise<FingerprintCorpus> => {
         `(${descriptor.records} records x ${descriptor.bytes_per_record})`
     );
   }
+
+  await verifyRelease(descriptor.file, bits);
 
   return {
     geometry: {

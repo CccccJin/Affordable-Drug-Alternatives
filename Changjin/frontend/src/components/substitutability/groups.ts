@@ -1,7 +1,17 @@
-import type { EquivalenceGroup, PricedMember } from '../../types/api';
+import type { BiologicFamily, BiologicSaving, EquivalenceGroup, PricedMember } from '../../types/api';
+
+export const isProductId = (id: string) => /^(?:NDA|ANDA|BLA)\d{6}\/\d{3}$/.test(id);
 
 export const productId = (m: Pick<PricedMember, 'applicationNumber' | 'productNumber'>) =>
   [m.applicationNumber, m.productNumber].filter(Boolean).join('/');
+
+export const biologicPair = (family: BiologicFamily, saving: BiologicSaving) => {
+  if (!saving.fromNdc || !saving.toNdc || saving.fromNdc === saving.toNdc) return null;
+  const left = family.members.filter(m => m.ndc === saving.fromNdc && m.productNumber);
+  const right = family.members.filter(m => m.ndc === saving.toNdc && m.productNumber);
+  return left.length === 1 && right.length === 1
+    ? { first: productId(left[0]), second: productId(right[0]) } : null;
+};
 
 const codes = (member: PricedMember) => member.teCode.split(',').map(c => c.trim())
   .filter(c => /^(?:AB\d*|AA)$/.test(c));

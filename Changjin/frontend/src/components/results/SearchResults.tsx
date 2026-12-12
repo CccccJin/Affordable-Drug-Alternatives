@@ -12,7 +12,7 @@ import {
   useTheme,
   alpha,
 } from '@mui/material';
-import { AutoAwesome as SparkleIcon } from '@mui/icons-material';
+import SparkleIcon from '@mui/icons-material/AutoAwesome';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../store/store';
@@ -53,7 +53,7 @@ export const SearchResults: React.FC = () => {
   const [filterQuery, setFilterQuery] = useState('');
   const [activeTab, setActiveTab] = useState(0);
   const filters = React.useMemo(() => readFilters(searchParams), [searchParams]);
-  const { data: results, isLoading, error } = useQuery(compoundQuery(query, searchType, useAI, filters));
+  const { data: results, isLoading, error, refetch } = useQuery(compoundQuery(query, searchType, useAI, filters));
 
   const handleViewDetails = (compound: Compound) => {
     dispatch(setSelectedCompound(compound));
@@ -195,11 +195,15 @@ export const SearchResults: React.FC = () => {
               setSearchParams(next);
             }} />
           </Alert>
+        ) : error ? (
+          <Alert severity="error" action={<Button onClick={() => void refetch()}>Retry search</Button>}>
+            <Typography fontWeight={600}>Search failed</Typography>
+            {error.message}
+          </Alert>
         ) : activeTab === 0 ? (
           <ResultsList
             results={visibleResults}
             isLoading={isLoading}
-            error={error}
             onViewDetails={handleViewDetails}
             currentPage={currentPage}
             totalPages={Math.ceil((visibleResults?.count || 0) / 20)}
@@ -211,7 +215,7 @@ export const SearchResults: React.FC = () => {
           />
         ) : (
           <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress size={24} /></Box>}>
-            {isLoading ? <Box role="status" sx={{ py: 6 }}>Loading search results…</Box> : error ? <Alert severity="error">{error.message}</Alert> : <AnalyticsDashboard compounds={visibleResults?.results || []} />}
+            {isLoading ? <Box role="status" sx={{ py: 6 }}>Loading search results…</Box> : <AnalyticsDashboard compounds={visibleResults?.results || []} />}
           </Suspense>
         )}
       </Box>

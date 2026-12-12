@@ -37,6 +37,12 @@ body {
     #f1f7fa;
 }
 
+[data-theme='dark'] body {
+  background: radial-gradient(ellipse at 20% 0%, #102725, transparent 42%), #0b1214;
+}
+[data-theme='dark'] main a:not([class]) { color: #8adacb; }
+[data-theme='dark'] main a:not([class]):visited { color: #caacf1; }
+
 ::selection {
   background: rgba(47, 143, 158, 0.22);
 }

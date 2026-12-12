@@ -13,12 +13,10 @@ import {
   useTheme,
   alpha,
 } from '@mui/material';
-import {
-  ExpandMore as ExpandMoreIcon,
-  ExpandLess as ExpandLessIcon,
-  Favorite as FavoriteIcon,
-  FavoriteBorder as FavoriteBorderIcon,
-} from '@mui/icons-material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import FavoriteIcon from '@mui/icons-material/Favorite';
+import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import type { Compound } from '../../types/api';
 import { formatSimilarity } from '../../services/utils/formatting';
 import { toggleFavorite, useFavorites } from '../../hooks/useFavorites';
@@ -45,7 +43,7 @@ interface PropertyItemProps {
 const PropertyItem: React.FC<PropertyItemProps> = ({ label, value }) => (
   <Box>
     <Typography
-      sx={{ fontSize: '0.68rem', color: 'text.secondary', fontWeight: 500, mb: 0.25 }}
+      sx={{ fontSize: '0.75rem', color: 'text.secondary', fontWeight: 500, mb: 0.25 }}
     >
       {label}
     </Typography>
@@ -128,7 +126,7 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography
               variant="subtitle2"
-              component="h3"
+              component="h2"
               sx={{ lineHeight: 1.3, wordBreak: 'break-word' }}
             >
               {compound.pref_name || compound.chembl_id}
@@ -138,7 +136,7 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
               sx={{
                 color: 'text.secondary',
                 fontFamily: monoStack,
-                fontSize: '0.68rem',
+                fontSize: '0.75rem',
               }}
             >
               {compound.chembl_id}
@@ -152,7 +150,7 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
                 size="small"
                 sx={{
                   fontWeight: 700,
-                  fontSize: '0.7rem',
+                  fontSize: '0.75rem',
                   height: 22,
                   color: similarityColor,
                   backgroundColor: alpha(similarityColor, 0.1),
@@ -168,7 +166,7 @@ export const CompoundCard: React.FC<CompoundCardProps> = ({
                 handleFavoriteClick();
               }}
               sx={{
-                color: isFavorite ? 'error.main' : 'text.disabled',
+                color: isFavorite ? 'error.main' : 'text.secondary',
                 transition: 'transform 0.15s ease, color 0.15s ease',
                 '&:hover': {
                   color: 'error.main',

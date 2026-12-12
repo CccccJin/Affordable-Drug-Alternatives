@@ -12,22 +12,22 @@ import {
   useMediaQuery,
   alpha,
 } from '@mui/material';
-import {
-  Search as SearchIcon,
-  History as HistoryIcon,
-  SavingsOutlined as SavingsIcon,
-  DarkModeOutlined as DarkModeIcon,
-  LightModeOutlined as LightModeIcon,
-} from '@mui/icons-material';
-import { useNavigate, useLocation } from 'react-router-dom';
+import SearchIcon from '@mui/icons-material/Search';
+import HistoryIcon from '@mui/icons-material/History';
+import RecordsIcon from '@mui/icons-material/FactCheckOutlined';
+import DarkModeIcon from '@mui/icons-material/DarkModeOutlined';
+import LightModeIcon from '@mui/icons-material/LightModeOutlined';
+import { Link, useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../store/store';
-import { setTheme } from '../../store/slices/uiSlice';
+import { rememberTheme, setTheme } from '../../store/slices/uiSlice';
 import { brand } from '../../styles/theme';
 
-interface HeaderProps {
-  onSearchClick?: () => void;
-}
+const sections = [
+  { path: '/alternatives', label: 'FDA lookup', icon: RecordsIcon },
+  { path: '/search', label: 'Structures', icon: SearchIcon },
+  { path: '/history', label: 'History', icon: HistoryIcon },
+];
 
 const BrandMark: React.FC = () => (
   <Box
@@ -60,12 +60,11 @@ const BrandMark: React.FC = () => (
   </Box>
 );
 
-export const Header: React.FC<HeaderProps> = ({ onSearchClick }) => {
+export const Header: React.FC = () => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
-  const navigate = useNavigate();
   const location = useLocation();
-  const isLanding = location.pathname === '/' || location.pathname === '/search';
+  const isLanding = location.pathname === '/';
   const dispatch = useDispatch();
   const themeMode = useSelector((state: RootState) => state.ui.theme);
   const [scrolled, setScrolled] = React.useState(false);
@@ -78,17 +77,17 @@ export const Header: React.FC<HeaderProps> = ({ onSearchClick }) => {
   }, []);
 
   const isLight = themeMode === 'light';
-  const isActive = (path: string) =>
-    path === '/history'
-      ? location.pathname === '/history'
-      : location.pathname === '/' || location.pathname === '/search';
+  const activeSection = location.pathname === '/results' ? '/search' : location.pathname;
 
   const navButtonSx = (active: boolean) => ({
     borderRadius: 999,
-    px: 2,
+    px: { xs: 0.8, sm: 1.5 },
+    minWidth: 0,
+    minHeight: 40,
+    whiteSpace: 'nowrap',
     textTransform: 'none' as const,
     fontWeight: 600,
-    fontSize: '0.875rem',
+    fontSize: { xs: 'clamp(0.75rem, 3.35vw, 0.875rem)', sm: '0.875rem' },
     color: active ? 'text.primary' : 'text.secondary',
     backgroundColor: active
       ? alpha(theme.palette.primary.main, isLight ? 0.08 : 0.18)
@@ -110,31 +109,35 @@ export const Header: React.FC<HeaderProps> = ({ onSearchClick }) => {
         WebkitBackdropFilter: scrolled ? 'blur(16px) saturate(1.35)' : 'none',
         backgroundImage: 'none',
         backgroundColor: scrolled
-          ? (isLight ? 'rgba(247,247,245,0.78)' : 'rgba(14,14,18,0.76)')
+          ? isLight
+            ? 'rgba(247,247,245,0.78)'
+            : 'rgba(14,14,18,0.76)'
           : 'transparent',
         borderBottom: '1px solid',
         borderColor: scrolled ? theme.palette.divider : 'transparent',
         boxShadow: scrolled ? `0 4px 20px ${alpha('#000', isLight ? 0.04 : 0.16)}` : 'none',
-        transition: 'background-color 240ms ease, border-color 240ms ease, box-shadow 240ms ease, backdrop-filter 240ms ease',
+        transition:
+          'background-color 240ms ease, border-color 240ms ease, box-shadow 240ms ease, backdrop-filter 240ms ease',
         '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
       }}
     >
-      <Container maxWidth={isLanding ? false : 'lg'} disableGutters sx={{ px: { xs: 2.5, sm: 4 } }}>
-        <Toolbar disableGutters sx={{ minHeight: isLanding ? { xs: 104, md: 68 } : { xs: 60, md: 68 }, gap: 1, flexWrap: isLanding ? { xs: 'wrap', md: 'nowrap' } : 'nowrap', py: isLanding ? { xs: 0.5, md: 0 } : 0 }}>
-          {/* Brand */}
+      <Container
+        maxWidth={isLanding ? false : 'lg'}
+        disableGutters
+        sx={{ px: { xs: 1.25, sm: 3, md: 4 } }}
+      >
+        <Toolbar disableGutters sx={{ minHeight: { xs: 56, md: 68 }, gap: { xs: 0.25, sm: 1.5 } }}>
           <Box
-            role="link"
-            tabIndex={0}
-            aria-label="ChemSearch home"
-            onClick={() => navigate('/')}
-            onKeyDown={(e) => e.key === 'Enter' && navigate('/')}
+            component={Link}
+            to="/"
+            aria-label={isMobile ? 'ChemSearch home' : undefined}
+            aria-current={isLanding ? 'page' : undefined}
             sx={{
               display: 'flex',
               alignItems: 'center',
               gap: 1.25,
-              cursor: 'pointer',
               mr: 'auto',
-              userSelect: 'none',
+              textDecoration: 'none',
             }}
           >
             <BrandMark />
@@ -154,52 +157,48 @@ export const Header: React.FC<HeaderProps> = ({ onSearchClick }) => {
               </Typography>
               <Typography
                 variant="caption"
+                aria-hidden="true"
                 sx={{ color: 'text.secondary', lineHeight: 1, display: 'block' }}
               >
-                Molecular Discovery
+                Drug reference
               </Typography>
             </Box>
           </Box>
 
           {/* Navigation */}
-          <Box component="nav" aria-label="Main" sx={{ display: 'flex', gap: 0.5, order: isLanding ? { xs: 2, md: 0 } : 0, width: isLanding ? { xs: 'calc(100% - 56px)', md: 'auto' } : 'auto' }}>
-            <Button
-              startIcon={!isMobile ? <SearchIcon fontSize="small" /> : undefined}
-              onClick={onSearchClick ?? (() => navigate('/search'))}
-              sx={navButtonSx(isActive('/search'))}
-            >
-              Search
-            </Button>
-            <Button
-              startIcon={!isMobile ? <SavingsIcon fontSize="small" /> : undefined}
-              onClick={() => navigate('/alternatives')}
-              sx={navButtonSx(isActive('/alternatives'))}
-            >
-              Alternatives
-            </Button>
-            <Button
-              startIcon={!isMobile ? <HistoryIcon fontSize="small" /> : undefined}
-              onClick={() => navigate('/history')}
-              sx={navButtonSx(isActive('/history'))}
-            >
-              History
-            </Button>
+          <Box component="nav" aria-label="Main" sx={{ display: 'flex', gap: { xs: 0, sm: 0.5 } }}>
+            {sections.map(({ path, label, icon: Icon }) => (
+              <Button
+                component={Link}
+                key={path}
+                to={path}
+                startIcon={!isMobile ? <Icon fontSize="small" /> : undefined}
+                aria-current={activeSection === path ? 'page' : undefined}
+                sx={navButtonSx(activeSection === path)}
+              >
+                {label}
+              </Button>
+            ))}
           </Box>
-
           <Tooltip title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}>
             <IconButton
               aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
-              onClick={() => dispatch(setTheme(isLight ? 'dark' : 'light'))}
-              sx={{ ml: 0.5, color: 'text.secondary', order: isLanding ? { xs: 2, md: 0 } : 0 }}
+              onClick={() => {
+                const next = isLight ? 'dark' : 'light';
+                dispatch(setTheme(next));
+                rememberTheme(next);
+              }}
+              sx={{ color: 'text.secondary', p: { xs: 0.8, sm: 1 } }}
             >
-              {isLight ? (
-                <DarkModeIcon fontSize="small" />
-              ) : (
-                <LightModeIcon fontSize="small" />
-              )}
+              {isLight ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
             </IconButton>
           </Tooltip>
-          {isLanding && <Box id="narrative-header-controls" sx={{ order: { xs: 1, md: 3 }, flexShrink: 0, ml: { xs: 'auto', md: 2 } }} />}
+          {isLanding && (
+            <Box
+              id="narrative-header-controls"
+              sx={{ flexShrink: 0, display: { xs: 'none', md: 'block' } }}
+            />
+          )}
         </Toolbar>
       </Container>
     </AppBar>

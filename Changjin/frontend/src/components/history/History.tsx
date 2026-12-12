@@ -17,12 +17,10 @@ import {
   useTheme,
   alpha,
 } from '@mui/material';
-import {
-  HistoryOutlined as HistoryIcon,
-  Search as SearchIcon,
-  DeleteOutline as ClearIcon,
-  ContentCopyOutlined as CopyIcon,
-} from '@mui/icons-material';
+import HistoryIcon from '@mui/icons-material/HistoryOutlined';
+import SearchIcon from '@mui/icons-material/Search';
+import ClearIcon from '@mui/icons-material/DeleteOutline';
+import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import type { RootState } from '../../store/store';
@@ -59,7 +57,7 @@ export const History: React.FC = () => {
 
   const saved = favorites.length > 0 && (
     <Box component="section" sx={{ mb: 4 }}>
-      <Typography variant="h6" sx={{ mb: 1 }}>Favorite compounds</Typography>
+      <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Favorite compounds</Typography>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
         {favorites.map(id => <Chip key={id} label={id}
           onClick={() => navigate('/results?' + searchParamsFor(id, 'name', false))}
@@ -159,7 +157,7 @@ export const History: React.FC = () => {
             >
               <HistoryIcon sx={{ fontSize: 34 }} />
             </Box>
-            <Typography variant="h5" gutterBottom>
+            <Typography variant="h5" component="h2" gutterBottom>
               No searches yet
             </Typography>
             <Typography

@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Link as MuiLink,
   TextField,
@@ -10,12 +10,9 @@ import {
   Stack,
   useTheme,
   alpha,
-  useMediaQuery,
 } from '@mui/material';
-import {
-  Search as SearchIcon,
-  BoltOutlined as BoltIcon,
-} from '@mui/icons-material';
+import SearchIcon from '@mui/icons-material/Search';
+import BoltIcon from '@mui/icons-material/BoltOutlined';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import type { RootState } from '../../store/store';
@@ -32,16 +29,13 @@ import { AmbiguousCompoundName } from '../../services/api/staticSearchApi';
 import type { ResolveResponse } from '../../types/api';
 import { NameChoices } from './NameChoices';
 import { useCorpusSize } from '../../hooks/useCorpusSize';
-import { ScrollNarrative } from '../landing/ScrollNarrative';
 
-export const SearchForm: React.FC = () => {
+export const SearchForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const theme = useTheme();
-  const isReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const searchState = useSelector((state: RootState) => state.search);
 
-  const workspaceRef = useRef<HTMLElement | null>(null);
   const [choices, setChoices] = useState<ResolveResponse[]>([]);
   const [localQuery, setLocalQuery] = useState(searchState.query);
   const [localSearchType, setLocalSearchType] = useState(searchState.searchType);
@@ -52,13 +46,6 @@ export const SearchForm: React.FC = () => {
 
   const { run, isLoading } = useCompoundSearch();
   const corpusSize = useCorpusSize();
-
-  const enterWorkspace = useCallback(() => {
-    workspaceRef.current?.scrollIntoView({
-      behavior: isReducedMotion ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  }, [isReducedMotion]);
 
   const handleSearch = async (input = localQuery) => {
     if (isLoading || searchState.isLoading) return;
@@ -112,12 +99,8 @@ export const SearchForm: React.FC = () => {
   });
 
   return (
-    <>
-      <ScrollNarrative onEnterWorkspace={enterWorkspace} />
-
       <Box
         component="section"
-        ref={workspaceRef}
         id="search-workspace"
         sx={{
           maxWidth: 980,
@@ -125,7 +108,7 @@ export const SearchForm: React.FC = () => {
           px: 3,
           pt: 4,
           pb: 2,
-          scrollMarginTop: isReducedMotion ? 0 : 84,
+          scrollMarginTop: 84,
         }}
       >
         <Box sx={{ maxWidth: 880, mx: 'auto' }}>
@@ -160,7 +143,7 @@ export const SearchForm: React.FC = () => {
                 says in as many words that similarity is not substitutability. A
                 headline that promises the other thing sets a visitor up to read
                 every number on the site as advice about their own medication. */}
-            <Typography variant="h1" component="h1" sx={{ mb: 2.5 }}>
+            <Typography variant="h1" component={embedded ? 'h2' : 'h1'} sx={{ mb: 2.5 }}>
               Search{' '}
               <Box
                 component="em"
@@ -181,7 +164,7 @@ export const SearchForm: React.FC = () => {
             </Typography>
 
             <Typography
-              variant="subtitle1"
+              variant="subtitle1" component="p"
               sx={{
                 color: 'text.secondary',
                 fontWeight: 400,
@@ -343,6 +326,5 @@ export const SearchForm: React.FC = () => {
             target="_blank" rel="noreferrer">Project methods and data sources</MuiLink>
         </Box>
       </Box>
-    </>
   );
 };

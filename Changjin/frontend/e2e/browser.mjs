@@ -59,14 +59,15 @@ test('search uses one corpus scan, history reuses it, reload and filters have di
     } });
   }, records);
   const scans = () => page.evaluate(() => window.scans);
-  await go('/search');
+  await go('/');
   await byRole('button', /Skip intro/).click();
+  await page.waitForURL(/#\/search$/);
   await byRole('textbox', 'Compound name').fill('Aspirin');
   await byRole('button', 'Search compounds').click();
   await visible('CHEMBL25');
   assert.match(await body(), /VAZALORE\s+CHEMBL25\s+100\.0%/);
   assert.equal(await scans(), 1);
-  await byRole('button', 'History').click();
+  await byRole('link', 'History').click();
   // Lazy navigation may still show the previous result chip after the URL changes.
   await byRole('heading', 'Search history').waitFor();
   await page.getByRole('listitem').getByRole('button', { name: /Aspirin/i }).click();
@@ -111,6 +112,10 @@ test('mobile filters, distribution data and keyboard cluster selection work in b
 });
 
 test('SMILES preserve aromaticity and name ambiguity requires a choice', async () => {
+  const fdaRequests = [];
+  page.on('request', request => {
+    if (/\/data\/(substitutability|biologics)\.json/.test(request.url())) fdaRequests.push(request.url());
+  });
   await go('/results?query=c1ccccc1&type=smiles');
   await visible('CHEMBL277500');
   assert.match(await body(), /BENZENE\s+CHEMBL277500\s+100\.0%/);
@@ -121,7 +126,13 @@ test('SMILES preserve aromaticity and name ambiguity requires a choice', async (
   await byRole('button', /ATORVASTATIN.*CHEMBL1487/i).click();
   await visible('CHEMBL1487');
   await byRole('link', 'View FDA records for ATORVASTATIN').first().waitFor();
-  assert.doesNotMatch(await body(), /A pharmacist can substitute|Saves up to/i);
+  assert.doesNotMatch(await body(), /A pharmacist can substitute|Saves up to|FDA-rated equivalent|what it saves/i);
+  await byRole('button', 'Only names in FDA indexes').click();
+  await byRole('button', 'Show all results').waitFor();
+  assert.match(await body(), /Name matches do not establish equivalence/i);
+  assert.deepEqual(fdaRequests, [], 'matching a name needs no FDA product or cost download');
+  await byRole('link', 'View FDA records for ATORVASTATIN').first().click();
+  await visible(/equivalence groups? for ATORVASTATIN/i);
 });
 
 test('specific FDA name and strength still work if Purple Book fails and recovers', async () => {
@@ -138,7 +149,7 @@ test('specific FDA name and strength still work if Purple Book fails and recover
   await byRole('button', 'Retry Purple Book').click();
   await visible(/biologic families ·/);
   assert.equal(requests, 2);
-  await byRole('textbox', /Brand or generic/).fill('Lipitor 20 mg');
+  await byRole('combobox', /Brand or generic/).fill('Lipitor 20 mg');
   await byRole('button', 'Find').click();
   await visible(/1 equivalence group for Lipitor 20 mg/i);
   assert.match(await body(), /NDA020702\/002/);
@@ -258,7 +269,7 @@ test('details have real descriptors, a working export, and favorites persist on 
   await page.keyboard.press('Escape');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await byRole('button', 'Remove from favorites').first().waitFor();
-  await byRole('button', 'History').click();
+  await byRole('link', 'History').click();
   await visible('Favorite compounds');
   await page.getByRole('button', { name: 'CHEMBL15980', exact: true }).click();
   await page.waitForURL(/#\/results\?query=CHEMBL15980(?:&|$)/);
@@ -352,4 +363,337 @@ test('oral AA eligibility is shown separately and exported as A2', async () => {
   assert.equal(evidence.result.rule, 'A2');
   assert.equal(evidence.first.route, 'ORAL');
   assert.equal(evidence.second.teCode, 'AA');
+});
+
+test('a direct structure search starts at the input and skips the interactive introduction', async () => {
+  await page.setViewportSize({width: 375, height: 740});
+  await go('/search');
+  const input = byRole('textbox', 'Compound name');
+  await input.waitFor();
+  assert.ok((await input.boundingBox()).y < 650, 'search field should be in view on arrival');
+  assert.equal(await page.getByRole('navigation', { name: 'Introduction chapters' }).count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: 'Main' }).locator('[aria-current=page]').count(), 1);
+  assert.match(await page.title(), /compound|structure/i);
+  await noOverflow();
+});
+
+test('the home page accepts a drug and strength above the fold on a small phone', async () => {
+  await page.setViewportSize({width: 320, height: 568});
+  await go('/');
+  await page.getByRole('main').waitFor();
+  const field = page.getByRole('combobox', {name: /drug name/i});
+  assert.equal(await field.count(), 1, 'FDA lookup is available without a scroll or a route change');
+  const find = byRole('button', 'Find FDA products');
+  for (const control of [field, find]) {
+    const rect = await control.boundingBox();
+    assert.ok(rect && rect.y > 0 && rect.y + rect.height < 568);
+    assert.ok(await control.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+    }));
+  }
+  await noOverflow();
+  await field.fill('Lipitor 20 mg');
+  await field.press('Enter');
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+  assert.match(await body(), /NDA020702\/002/);
+  await noOverflow();
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+});
+
+test('reduced motion keeps the five chapters usable without loading animated graphics or external fonts', async () => {
+  const requests = [];
+  page.on('request', r => requests.push(r.url()));
+  await go('/');
+  await page.getByRole('combobox', {name: /drug name/i}).waitFor();
+  const chapters = page.getByRole('navigation', { name: 'Introduction chapters' });
+  await chapters.getByRole('button').last().click();
+  await chapters.locator('button[aria-current=step]:last-child').waitFor();
+  assert.equal(await chapters.getByRole('button').last().getAttribute('aria-current'), 'step');
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  assert.ok(!requests.some(url => /capsuleScene|three-core|lenis|fonts\.googleapis|fonts\.gstatic/.test(url)));
+  await chapters.getByRole('button').first().click();
+  await page.getByRole('combobox', {name: /drug name/i}).waitFor();
+  await page.getByRole('link', {name: 'Semglee'}).click();
+  await visible(/Interchangeable with Lantus/i);
+});
+
+test('chapter controls stay reachable on small screens and the FDA form fits in landscape', async () => {
+  await page.setViewportSize({width:390,height:844});
+  await go('/');
+  const chapters = page.getByRole('navigation', { name: 'Introduction chapters' });
+  await chapters.waitFor();
+  await chapters.getByRole('button').nth(2).click({timeout:2200});
+  await byRole('link', /Explore the aspirin neighborhood/).waitFor();
+  await chapters.getByRole('button').first().click();
+  await page.setViewportSize({width:780,height:400});
+  const field = page.getByRole('combobox', {name:/drug name/i});
+  await field.waitFor();
+  const box = await field.boundingBox();
+  assert.ok(box.y + box.height < 400, 'landscape phone keeps the field visible');
+  await noOverflow();
+});
+
+test('a theme choice persists on reload and applies to the landing page too', async () => {
+  await go('/');
+  const hero = page.getByRole('heading', {name: /Compare products/i});
+  await hero.waitFor();
+  const ink = () => hero.evaluate(el => getComputedStyle(el).color);
+  const before = await ink();
+  await byRole('button', 'Switch to dark mode').click();
+  await byRole('button', 'Switch to light mode').waitFor();
+  await page.waitForFunction(value => getComputedStyle(document.querySelector('h1')).color !== value, before);
+  const dark = await ink();
+  assert.notEqual(dark, before);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await hero.waitFor();
+  assert.equal(await ink(), dark);
+  await byRole('button', 'Switch to light mode').click();
+  await page.waitForFunction(value => getComputedStyle(document.querySelector('h1')).color === value, before);
+  assert.equal(await ink(), before);
+});
+
+test('a shared comparison shows the rule, its consequence and safety context in the first phone screen', async () => {
+  await page.setViewportSize({width: 375, height: 740});
+  await go('/alternatives?' + new URLSearchParams({drug:'Cialis 20 mg', first:'NDA021368/003',
+    second:'ANDA216932/001', snapshot}));
+  const outcome = page.getByText(/No shared TE code/).first();
+  await outcome.waitFor();
+  for (const element of [outcome, page.getByText(/No verified acquisition cost comparison/).first(),
+    page.getByText(/not medical advice/i).first()]) {
+    const rect = await element.boundingBox();
+    assert.ok(rect && rect.y > 50 && rect.y + rect.height <= 740, 'comparison and caveats are visible on arrival');
+  }
+  assert.match(await body(), /Orange Book groups/i);
+  await page.getByText(/About these records/).first().click();
+  assert.match(await body(), /pharmacist or prescriber/i);
+  await noOverflow();
+});
+
+test('the biologic summary and the examples link to the specific packages behind their numbers', async () => {
+  await page.setViewportSize({width:390,height:844});
+  await go('/alternatives?drug=Prolia');
+  await visible(/lower published pharmacy acquisition cost per ML/i);
+  const review = byRole('button', 'Review this pair');
+  assert.equal(await review.count(), 1);
+  await review.click();
+  const evidence = await download(/Download evidence/);
+  assert.equal(evidence.first.ndc, '55513071001');
+  assert.equal(evidence.second.ndc, '78206019301');
+  assert.equal(evidence.result.rule, 'A3');
+  await byRole('button', 'Swap products').click();
+  await visible(/higher than the first per ML/);
+  await page.reload({waitUntil: 'domcontentloaded'});
+  const swapped = await download(/Download evidence/);
+  assert.equal(swapped.first.ndc, evidence.second.ndc);
+  assert.equal(swapped.second.ndc, evidence.first.ndc);
+  await go('/alternatives');
+  await byRole('button', 'Prolia').first().click();
+  await visible(/lower than the first per ML/);
+  assert.equal(await page.getByLabel('First product').inputValue(), 'BLA125320/001');
+  assert.equal(await page.getByLabel('Second product').inputValue(), 'BLA761444/002');
+  await noOverflow();
+});
+
+test('FDA name suggestions work with keyboard and pointer without overriding an unrecognized strength', async () => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await go('/');
+  const form = byRole('search', 'FDA products');
+  await form.waitFor();
+  const field = form.getByRole('combobox', { name: /drug name/i });
+  assert.equal(await field.count(), 1);
+  await field.fill('seMg');
+  const choice = byRole('option', 'SEMGLEE');
+  await choice.waitFor();
+  await field.press('Escape');
+  assert.equal(await field.inputValue(), 'seMg');
+  await field.press('ArrowDown');
+  await choice.waitFor();
+  // The first arrow reopens the dismissed menu. A second arrow selects the option.
+  await field.press('ArrowDown');
+  assert.equal(await field.getAttribute('aria-activedescendant'), await choice.getAttribute('id'));
+  await field.press('Enter');
+  await visible(/biologic family for SEMGLEE/i);
+  const lookup = byRole('combobox', /Brand or generic/);
+  await lookup.fill('lipit');
+  await byRole('option', 'LIPITOR').click();
+  await visible(/equivalence groups for LIPITOR/i);
+  await lookup.fill('Lipitor 21 mg');
+  await lookup.press('Enter');
+  await visible(/No match in the loaded indexes/);
+  assert.match(await body(), /Lipitor 21 mg/);
+  assert.doesNotMatch(await body(), /NDA020702/);
+  await noOverflow();
+});
+
+test('a changed FDA record with an unchanged snapshot cannot reach the page or the export', async () => {
+  const copy = await dataset('substitutability.json');
+  const row = copy.groups.flatMap(group => group.mem)
+    .find(member => member.a === 'NDA020702' && member.no === '002');
+  assert.ok(row?.ndc);
+  row.ndc = '00000000000';
+  const route = '**/data/substitutability.json*';
+  await page.route(route, intercept => intercept.fulfill({ json: copy }));
+  await go('/alternatives?drug=Lipitor%2020%20mg');
+  await visible(/versions differ|equivalence group for Lipitor/i);
+  assert.equal(await byRole('button', 'Retry Orange Book').count(), 1);
+  assert.doesNotMatch(await body(), /00000000000|equivalence group for Lipitor/i);
+  assert.equal(await byRole('button', /Download evidence/i).count(), 0);
+  await page.unroute(route);
+  await byRole('button', 'Retry Orange Book').click();
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+  assert.doesNotMatch(await body(), /00000000000/);
+});
+
+test('a corrupted fingerprint file of the right size is rejected, and the user can retry', async () => {
+  const bits = await readFile(new URL('../public/data/fingerprints.bin', import.meta.url));
+  bits[bits.length - 1] ^= 1;
+  const path = '**/data/fingerprints.bin*';
+  await page.route(path, route => route.fulfill({ body: bits, contentType: 'application/octet-stream' }));
+  await go('/results?query=Aspirin&type=name');
+  await visible(/versions differ|CHEMBL25/);
+  assert.match(await body(), /versions differ.*Refresh/i);
+  assert.doesNotMatch(await body(), /CHEMBL25|100\.0%/);
+  await page.unroute(path);
+  await byRole('button', 'Retry search').click();
+  await visible('CHEMBL25');
+  assert.match(await body(), /VAZALORE\s+CHEMBL25\s+100\.0%/);
+});
+
+test('phone FDA records keep the product, presentation and amount together, with every row reachable', async () => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await go('/alternatives?drug=Humira');
+  await visible(/licensed presentations/i);
+  const list = byRole('list', /Purple Book products/i);
+  assert.equal(await list.count(), 1);
+  const rows = list.getByRole('listitem');
+  const family = (await dataset('biologics.json')).groups.find(g => g.mem.some(m => m.t === 'Humira'));
+  assert.ok(await rows.count() < family.mem.length);
+  const ref = rows.filter({ hasText: 'BLA125057/001' }).first();
+  assert.match(await ref.innerText(), /40MG\/0\.8ML/);
+  assert.match(await ref.innerText(), /Autoinjector/);
+  assert.match(await ref.innerText(), /Reference product/);
+  assert.match(await ref.innerText(), /NADAC/);
+  await byRole('button', /Show all \d+ products/).click();
+  assert.equal(await rows.count(), family.mem.length);
+  assert.ok(await rows.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)));
+  await noOverflow();
+  await go('/alternatives?drug=Lipitor%2020%20mg');
+  const orange = byRole('list', /Orange Book products/i);
+  const brand = orange.getByRole('listitem').filter({ hasText: 'NDA020702/002' });
+  await brand.waitFor();
+  assert.match(await brand.innerText(), /LIPITOR/);
+  assert.match(await brand.innerText(), /UPJOHN/);
+  assert.match(await brand.innerText(), /TE.*AB/);
+  assert.match(await brand.innerText(), /NADAC\s+\$[\d.]+\s*\/\s*EA/);
+  await noOverflow();
+});
+
+const accessibilityIssues = async () => {
+  if (!await page.evaluate(() => Boolean(window.axe))) {
+    await page.addScriptTag({ content: await readFile(new URL(import.meta.resolve('axe-core/axe.min.js')), 'utf8') });
+  }
+  return page.evaluate(async () => {
+    await document.fonts.ready;
+    const audit = await window.axe.run(document, {
+      resultTypes: ['violations'],
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] },
+    });
+    return audit.violations.map(issue => [
+      issue.id, issue.nodes.length, issue.nodes[0].html.slice(0, 120), issue.nodes[0].failureSummary,
+    ]);
+  });
+};
+
+test('key screens have readable contrast, ordered headings and accessible controls in both themes', async () => {
+  const issues = [];
+  for (const [route, ready] of [
+    ['/', /Compare products\./i],
+    ['/alternatives', /Orange Book groups ·/],
+    ['/alternatives?drug=Humira', /licensed presentations/i],
+    ['/results?query=Aspirin&type=name', 'CHEMBL25'],
+    ['/history', /No searches yet/],
+  ]) {
+    await go(route);
+    await visible(ready);
+    for (const [width, theme] of [[375, 'light'], [1330, 'dark']]) {
+      await page.setViewportSize({ width, height: 810 });
+      const switcher = byRole('button', 'Switch to ' + theme + ' mode');
+      if (await switcher.count()) await switcher.click();
+      await byRole('button', 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode').waitFor();
+      await page.mouse.move(1, 300);
+      await page.keyboard.press('Escape');
+      await page.getByRole('heading', { level: 1 }).first().click();
+      await page.locator('[role="tooltip"]').waitFor({ state: 'hidden' });
+      await page.waitForLoadState('networkidle');
+      await page.evaluate(() => Promise.allSettled(document.getAnimations()
+        .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map(animation => animation.finished)));
+      for (const issue of await accessibilityIssues()) issues.push([route, theme, ...issue]);
+      await noOverflow();
+    }
+  }
+  assert.deepEqual(issues, []);
+});
+
+test('public FDA product IDs resolve to the exact presentation before a second product is chosen', async () => {
+  await page.setViewportSize({ width: 375, height: 810 });
+  await go('/alternatives?drug=nda020702%2F002');
+  const record = byRole('region', 'Selected product record');
+  await record.waitFor();
+  assert.equal(await page.getByLabel('First product').inputValue(), 'NDA020702/002');
+  assert.equal(await page.getByLabel('Second product').inputValue(), '');
+  assert.match(await record.innerText(), /LIPITOR/);
+  assert.match(await record.innerText(), /20MG BASE/);
+  assert.match(await record.innerText(), /58151015677/);
+  assert.doesNotMatch(await record.innerText(), /NDA020702\/00[134]/i);
+  assert.doesNotMatch(await body(), /lower published|higher published/i);
+  assert.ok(page.url().includes(snapshot));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await record.waitFor();
+  await page.getByLabel('Second product').selectOption('ANDA091226/002');
+  const evidence = await download(/Download evidence/);
+  assert.equal(evidence.first.productNumber, '002');
+  assert.equal(evidence.first.applicationNumber, 'NDA020702');
+  await go('/alternatives?drug=BLA761201%2F001');
+  await record.waitFor();
+  assert.match(await record.innerText(), /Semglee/);
+  assert.match(await record.innerText(), /Lantus/);
+  assert.match(await record.innerText(), /NADAC unavailable/);
+  await noOverflow();
+});
+
+test('a complete surveyed NDC opens only its product and an incomplete package number stays unresolved', async () => {
+  await go('/alternatives');
+  const input = byRole('combobox', /Brand or generic/);
+  await input.fill('55513071001');
+  await input.press('Enter');
+  const selected = byRole('region', 'Selected product record');
+  await selected.or(page.getByText(/No match in the loaded indexes/)).first().waitFor();
+  assert.equal(await selected.count(), 1);
+  assert.match(await selected.innerText(), /BLA125320\/001/);
+  assert.match(await selected.innerText(), /55513071001/);
+  assert.match(await selected.innerText(), /NADAC \$[\d.]+ \/ ML/);
+  assert.equal(await page.getByLabel('Second product').inputValue(), '');
+  await go('/alternatives?drug=5551307100');
+  await visible(/No match in the loaded indexes/);
+  assert.match(await body(), /11-digit/i);
+  assert.doesNotMatch(await body(), /BLA125320|Prolia/i);
+  await go('/alternatives?drug=58151015677');
+  await selected.waitFor();
+  assert.match(await selected.innerText(), /NDA020702\/002/);
+});
+
+test('freshness warnings identify the source used by the individual results', async () => {
+  const purple = (await dataset('biologics.json')).meta.sources.purple_book.date;
+  await page.clock.setFixedTime(new Date(Date.parse(meta.generated) + 100 * 86400000));
+  const note = byRole('complementary', 'Clinical limitations');
+  await go('/alternatives?drug=Humira');
+  await visible(/licensed presentations/i);
+  assert.ok((await note.innerText()).includes('Purple Book ' + purple.slice(0, 7)));
+  await go('/alternatives?drug=Lipitor%2020%20mg');
+  await visible(/1 equivalence group for Lipitor/i);
+  assert.doesNotMatch(await note.innerText(), /Purple Book/i);
+  assert.ok((await note.innerText()).includes('NADAC ' + meta.sources.nadac.date));
+  assert.match(await note.innerText(), /acquisition costs may have changed/i);
 });

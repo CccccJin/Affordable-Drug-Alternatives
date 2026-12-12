@@ -1,11 +1,32 @@
 import React from 'react';
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Button, Stack, Table,
-  TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import {
+  Box,
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
+  Alert,
+  Button,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useSearchParams } from 'react-router-dom';
-import type { BiologicFamily, BiologicsData, EquivalenceGroup, SubstitutabilityData } from '../../types/api';
+import type {
+  BiologicFamily,
+  BiologicsData,
+  EquivalenceGroup,
+  SubstitutabilityData,
+} from '../../types/api';
 import { downloadFile } from '../../services/export/download';
-import nadac from '../../data/nadac.json';
+import nadac from '../../data/nadac.json' with { type: 'json' };
 import { productId } from '../substitutability/groups';
 import { compareProducts, products, type Product } from './compareProducts';
 
@@ -24,10 +45,10 @@ const fields: [string, (p: Product) => string | null | undefined, boolean?][] = 
   ['Strength', p => p.strength, true],
   ['Dosage form', p => p.dosageForm, true],
   ['Route', p => p.route, true],
-  ['Presentation', p => 'device' in p ? p.device : null, true],
-  ['TE code', p => 'teCode' in p ? p.teCode : null, true],
-  ['License', p => 'licenseType' in p ? p.licenseType : null],
-  ['Named reference', p => 'referenceProduct' in p ? p.referenceProduct : null],
+  ['Presentation', p => ('device' in p ? p.device : null), true],
+  ['TE code', p => ('teCode' in p ? p.teCode : null), true],
+  ['License', p => ('licenseType' in p ? p.licenseType : null)],
+  ['Named reference', p => ('referenceProduct' in p ? p.referenceProduct : null)],
   ['NDC', p => p.ndc],
   ['NADAC (USD)', p => p.acquisitionCost?.toFixed(5)],
   ['Pricing unit', p => p.pricingUnit, true],
@@ -36,33 +57,115 @@ const fields: [string, (p: Product) => string | null | undefined, boolean?][] = 
 
 const ComparisonTable = ({ a, b }: { a: Product; b: Product }) => (
   <TableContainer>
-    <Table size="small" aria-label="Selected products" sx={{ tableLayout: 'fixed', overflowWrap: 'anywhere',
-      '& th, & td': { px: { xs: 0.625, sm: 2 }, fontSize: { xs: '0.8125rem', sm: '0.875rem' } },
-    }}>
-      <TableHead><TableRow>
-        <TableCell>Field</TableCell><TableCell>First</TableCell><TableCell>Second</TableCell>
-      </TableRow></TableHead>
+    <Table
+      size="small"
+      aria-label="Selected products"
+      sx={{
+        tableLayout: 'fixed',
+        overflowWrap: 'anywhere',
+        '& th, & td': { px: { xs: 0.625, sm: 2 }, fontSize: { xs: '0.8125rem', sm: '0.875rem' } },
+      }}
+    >
+      <TableHead>
+        <TableRow>
+          <TableCell>Field</TableCell>
+          <TableCell>First</TableCell>
+          <TableCell>Second</TableCell>
+        </TableRow>
+      </TableHead>
       <TableBody>
         {fields.map(([label, read, compare]) => {
-          const left = read(a), right = read(b);
-          if (!left && !right && ['License', 'Presentation', 'Named reference', 'TE code'].includes(label)) return null;
+          const left = read(a),
+            right = read(b);
+          if (
+            !left &&
+            !right &&
+            ['License', 'Presentation', 'Named reference', 'TE code'].includes(label)
+          )
+            return null;
           const differs = compare && left !== right;
-          return <TableRow key={label} sx={differs ? { bgcolor: 'action.hover' } : {}}>
-            <TableCell component="th" scope="row">{label}{differs && ' (differs)'}</TableCell>
-            <TableCell>{left || '—'}</TableCell><TableCell>{right || '—'}</TableCell>
-          </TableRow>;
+          return (
+            <TableRow key={label} sx={differs ? { bgcolor: 'action.hover' } : {}}>
+              <TableCell component="th" scope="row">
+                {label}
+                {differs && ' (differs)'}
+              </TableCell>
+              <TableCell>{left || '—'}</TableCell>
+              <TableCell>{right || '—'}</TableCell>
+            </TableRow>
+          );
         })}
       </TableBody>
     </Table>
   </TableContainer>
 );
 
-const ProductSelect = ({ label, options, value, onChange }: {
-  label: string; options: Map<string, Product>; value: string; onChange: (id: string) => void;
+const ProductRecord = ({ product }: { product: Product }) => (
+  <Box
+    component="section"
+    aria-label="Selected product record"
+    sx={{ borderLeft: 3, borderColor: 'primary.main', pl: 1.5 }}
+  >
+    <Typography fontWeight={700}>
+      {product.tradeName} · {productId(product)}
+    </Typography>
+    <Typography variant="body2">
+      {product.ingredient} · {product.applicant}
+    </Typography>
+    <Typography variant="body2" sx={{ mt: 0.5 }}>
+      {[product.strength, product.dosageForm, product.route, 'device' in product && product.device]
+        .filter(Boolean)
+        .join(' · ')}
+    </Typography>
+    <Typography variant="body2">
+      {'teCode' in product
+        ? 'Orange Book TE code ' + product.teCode
+        : [
+            product.licenseType,
+            product.referenceProduct && 'Named reference ' + product.referenceProduct,
+            product.rule && 'License rule ' + product.rule,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+    </Typography>
+    {product.ndc &&
+    product.effectiveDate &&
+    product.acquisitionCost != null &&
+    product.pricingUnit ? (
+      <Typography variant="body2" fontWeight={600} sx={{ mt: 1 }}>
+        NDC {product.ndc} · NADAC ${product.acquisitionCost.toFixed(5)} / {product.pricingUnit}
+        {' · '}effective {product.effectiveDate}
+      </Typography>
+    ) : (
+      <Typography variant="body2" sx={{ mt: 1 }}>
+        NADAC unavailable for this product.
+      </Typography>
+    )}
+  </Box>
+);
+
+const ProductSelect = ({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Map<string, Product>;
+  value: string;
+  onChange: (id: string) => void;
 }) => (
-  <TextField select fullWidth size="small" label={label} value={value} disabled={!options.size}
+  <TextField
+    select
+    fullWidth
+    size="small"
+    label={label}
+    value={value}
+    disabled={!options.size}
     onChange={event => onChange(event.target.value)}
-    slotProps={{ select: { native: true }, inputLabel: { shrink: true } }} sx={{ minWidth: 0 }}>
+    slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+    sx={{ minWidth: 0 }}
+  >
     <option value="">Choose a product</option>
     {Array.from(options, ([id, p]) => (
       <option key={id} value={id}>
@@ -81,9 +184,14 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   const outdated = !!(first || second) && params.get('snapshot') !== snapshot;
   const choices = products(groups, families);
   const a = !outdated ? choices.get(first) : undefined;
-  const others = !a ? new Map<string, Product>() : 'teCode' in a
-    ? products(orange?.groups.filter(g => g.ingredient === a.ingredient) ?? [], [])
-    : products([], families.filter(f => f.members.some(m => productId(m) === first)));
+  const others = !a
+    ? new Map<string, Product>()
+    : 'teCode' in a
+      ? products(orange?.groups.filter(g => g.ingredient === a.ingredient) ?? [], [])
+      : products(
+          [],
+          families.filter(f => f.members.some(m => productId(m) === first))
+        );
   for (const [id, product] of others) {
     if (product.applicationNumber === a?.applicationNumber) others.delete(id);
   }
@@ -91,9 +199,9 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   const result = a && b && compareProducts(a, b);
   const change = result?.changePercent;
   const meta = a && 'teCode' in a ? orange?.meta : purple?.meta;
-  const ruleMeaning = result?.rule ? meta?.rules?.[result.rule]?.meaning ?? null : null;
-  const select = (left: string, right = '') => {
-    const next = new URLSearchParams({ drug: params.get('drug') ?? '' });
+  const ruleMeaning = result?.rule ? (meta?.rules?.[result.rule]?.meaning ?? null) : null;
+  const select = (left: string, right = '', drug = params.get('drug') ?? '') => {
+    const next = new URLSearchParams({ drug });
     if (left && snapshot) {
       next.set('first', left);
       if (right) next.set('second', right);
@@ -105,68 +213,168 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   const save = () => {
     if (!result || !a || !b || !meta) return;
     const evidence = {
-      snapshot, sources: meta.sources, first: a, second: b, result, ruleMeaning,
-      description: 'changePercent is the percentage change in pharmacy acquisition cost from first to second. Null means no verified comparison.',
+      snapshot,
+      sources: meta.sources,
+      first: a,
+      second: b,
+      result,
+      ruleMeaning,
+      description:
+        'changePercent is the percentage change in pharmacy acquisition cost from first to second. Null means no verified comparison.',
       disclaimer: nadac.disclaimer,
       links: {
-        fda: 'teCode' in a ? 'https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files'
-          : 'https://purplebooksearch.fda.gov/downloads',
+        fda:
+          'teCode' in a
+            ? 'https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files'
+            : 'https://purplebooksearch.fda.gov/downloads',
         openFDA: 'https://open.fda.gov/data/ndc/',
         cms: 'https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey',
       },
     };
-    downloadFile(JSON.stringify(evidence, null, 2), 'evidence-' + snapshot + '.json', 'application/json');
+    downloadFile(
+      JSON.stringify(evidence, null, 2),
+      'evidence-' + snapshot + '.json',
+      'application/json'
+    );
   };
   if (!snapshot || !choices.size) return null;
-  return <Accordion disableGutters variant="outlined" defaultExpanded={!!(first || second)} sx={{ mb: 3 }}>
-    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-      <Typography fontWeight={600}>Compare two products</Typography>
-    </AccordionSummary>
-    <AccordionDetails>
-      <Stack spacing={2}>
-        <Typography variant="body2" color="text.secondary">
-          Select a product from these results, then a different application for the same ingredient or biologic family.
-          Each selection updates the URL.
-        </Typography>
-        {outdated ? <Alert severity="warning">This link refers to a different snapshot. Select products again to review current records.</Alert>
-          : ((first && !a) || (second && !b)) && <Alert severity="warning">A selected product was not found in these records.</Alert>}
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-          <ProductSelect label="First product" options={choices} value={a ? first : ''} onChange={id => select(id)} />
-          <ProductSelect label="Second product" options={others} value={b ? second : ''} onChange={id => select(first, id)} />
-        </Stack>
-        {a && b && result && <>
-          <Alert severity="info">
-            <strong>{result.rule === 'U3' ? 'U3 · Undetermined' : result.rule ?? 'Undetermined'}</strong> · {result.reason}
-            {ruleMeaning && <Typography variant="body2">{ruleMeaning}</Typography>}
-            <Typography variant="body2">
-              {change == null ? 'No verified acquisition cost comparison for this pair.'
-                : change === 0 ? 'The two surveyed acquisition costs are equal.'
-                : 'The second NADAC is ' + (Math.abs(change) < 0.05 ? '<0.1' : Math.abs(change).toFixed(1))
-                  + '% ' + (change > 0 ? 'higher' : 'lower') + ' than the first per ' + a.pricingUnit + '.'}
+  return (
+    <Accordion
+      disableGutters
+      variant="outlined"
+      slotProps={{ heading: { component: 'h2' } }}
+      defaultExpanded={!!(first || second)}
+      sx={{ mb: 3 }}
+    >
+      <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+        <Typography fontWeight={600}>Compare two products</Typography>
+      </AccordionSummary>
+      <AccordionDetails>
+        <Stack spacing={2}>
+          {!result && (
+            <Typography variant="body2" color="text.secondary">
+              Select a product from these results, then a different application for the same
+              ingredient or biologic family. Each selection updates the URL.
             </Typography>
-          </Alert>
-          <ComparisonTable a={a} b={b} />
-          <Typography variant="caption" color="text.secondary">
-            {'teCode' in a
-              ? <a href="https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files" target="_blank" rel="noreferrer">FDA Orange Book files</a>
-              : <a href="https://purplebooksearch.fda.gov/downloads" target="_blank" rel="noreferrer">FDA Purple Book files</a>}
-            {' · '}<a href="https://open.fda.gov/data/ndc/" target="_blank" rel="noreferrer">openFDA NDC</a>
-            {' · '}<a href="https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey" target="_blank" rel="noreferrer">CMS NADAC</a>
-          </Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <Button variant="outlined" onClick={save}>Download evidence (JSON)</Button>
-            <Button onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(window.location.href);
-                setCopy('Link copied');
-              } catch {
-                setCopy('Copy the URL in the address bar to share this comparison.');
-              }
-            }}>Copy comparison link</Button>
+          )}
+          {outdated ? (
+            <Alert severity="warning">
+              This link refers to a different snapshot. Select products again to review current
+              records.
+            </Alert>
+          ) : (
+            ((first && !a) || (second && !b)) && (
+              <Alert severity="warning">A selected product was not found in these records.</Alert>
+            )
+          )}
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <ProductSelect
+              label="First product"
+              options={choices}
+              value={a ? first : ''}
+              onChange={id => select(id)}
+            />
+            <ProductSelect
+              label="Second product"
+              options={others}
+              value={b ? second : ''}
+              onChange={id => select(first, id)}
+            />
           </Stack>
-          {copy && <Typography role="status" variant="body2">{copy}</Typography>}
-        </>}
-      </Stack>
-    </AccordionDetails>
-  </Accordion>;
+          {a && !b && <ProductRecord product={a} />}
+          {a && b && result && (
+            <>
+              <Alert
+                severity="info"
+                role="status"
+                icon={false}
+                sx={{ '& .MuiAlert-message': { width: '100%' }, color: 'text.primary' }}
+              >
+                <strong>
+                  {result.rule === 'U3' ? 'U3 · Undetermined' : (result.rule ?? 'Undetermined')}
+                </strong>{' '}
+                · {result.reason}
+                <Typography variant="body2" sx={{ my: 0.5, fontWeight: 600 }}>
+                  {change == null
+                    ? 'No verified acquisition cost comparison for this pair.'
+                    : change === 0
+                      ? 'The two surveyed acquisition costs are equal.'
+                      : 'The second NADAC is ' +
+                        (Math.abs(change) < 0.05 ? '<0.1' : Math.abs(change).toFixed(1)) +
+                        '% ' +
+                        (change > 0 ? 'higher' : 'lower') +
+                        ' than the first per ' +
+                        a.pricingUnit +
+                        '.'}
+                </Typography>
+                {ruleMeaning && <Typography variant="body2">{ruleMeaning}</Typography>}
+              </Alert>
+              <Button
+                size="small"
+                startIcon={<SwapHorizIcon />}
+                sx={{ alignSelf: 'flex-start' }}
+                onClick={() => select(second, first, choices.has(second) ? undefined : b.tradeName)}
+              >
+                Swap products
+              </Button>
+              <ComparisonTable a={a} b={b} />
+              <Typography variant="caption" color="text.secondary">
+                {'teCode' in a ? (
+                  <a
+                    href="https://www.fda.gov/drugs/drug-approvals-and-databases/orange-book-data-files"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    FDA Orange Book files
+                  </a>
+                ) : (
+                  <a
+                    href="https://purplebooksearch.fda.gov/downloads"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    FDA Purple Book files
+                  </a>
+                )}
+                {' · '}
+                <a href="https://open.fda.gov/data/ndc/" target="_blank" rel="noreferrer">
+                  openFDA NDC
+                </a>
+                {' · '}
+                <a
+                  href="https://www.medicaid.gov/medicaid/prescription-drugs/retail-price-survey"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  CMS NADAC
+                </a>
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <Button variant="outlined" onClick={save}>
+                  Download evidence (JSON)
+                </Button>
+                <Button
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(window.location.href);
+                      setCopy('Link copied');
+                    } catch {
+                      setCopy('Copy the URL in the address bar to share this comparison.');
+                    }
+                  }}
+                >
+                  Copy comparison link
+                </Button>
+              </Stack>
+              {copy && (
+                <Typography role="status" variant="body2">
+                  {copy}
+                </Typography>
+              )}
+            </>
+          )}
+        </Stack>
+      </AccordionDetails>
+    </Accordion>
+  );
 };

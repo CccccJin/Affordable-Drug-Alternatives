@@ -7,18 +7,18 @@ import { createTheme, alpha, type ThemeOptions } from '@mui/material/styles';
 --------------------------------------------------------------------------- */
 
 export const brand = {
-  indigo: '#2F8F9E',
-  indigoDark: '#1F6473',
+  indigo: '#176575',
+  indigoDark: '#104B58',
   indigoLight: '#5DA5B3',
-  violet: '#4B958A',
-  gradient: 'linear-gradient(135deg, #2F8F9E 0%, #4B958A 100%)',
+  violet: '#23675D',
+  gradient: 'linear-gradient(135deg, #176575 0%, #23675D 100%)',
   gradientSoft:
     'linear-gradient(135deg, rgba(47,143,158,0.12) 0%, rgba(75,149,138,0.10) 100%)',
 };
 
 const ink = {
   primary: '#1E272B',
-  secondary: '#5F6A70',
+  secondary: '#4D5D64',
   border: '#DCE5E9',
 };
 
@@ -215,7 +215,7 @@ const buildComponents = (mode: 'light' | 'dark'): ThemeOptions['components'] => 
               boxShadow: `0 0 0 4px ${alpha(brand.indigo, 0.12)}`,
             },
             '&.Mui-focused fieldset': {
-              borderColor: brand.indigo,
+              borderColor: isLight ? brand.indigo : '#8ADACB',
               borderWidth: 1.5,
             },
           },
@@ -247,7 +247,7 @@ const buildComponents = (mode: 'light' | 'dark'): ThemeOptions['components'] => 
         indicator: {
           height: 3,
           borderRadius: 3,
-          background: brand.gradient,
+          background: isLight ? brand.gradient : '#8ADACB',
         },
       },
     },
@@ -353,22 +353,22 @@ export const themeOptions: ThemeOptions = {
       dark: '#2F7A70',
     },
     success: {
-      main: '#2F7A70',
+      main: '#206358',
       light: '#60B8AE',
       dark: '#225F57',
     },
     error: {
-      main: '#C24141',
+      main: '#A02D33',
       light: '#E56B6B',
       dark: '#8F2F2F',
     },
     warning: {
-      main: '#B37C32',
+      main: '#855412',
       light: '#D8A347',
       dark: '#845B1F',
     },
     info: {
-      main: '#2D7AA3',
+      main: '#1B5E80',
       light: '#61A6CD',
       dark: '#205B7B',
     },
@@ -394,13 +394,19 @@ export const darkThemeOptions: ThemeOptions = {
   palette: {
     ...themeOptions.palette,
     mode: 'dark',
+    primary: { main: '#8ADACB', light: '#B1EFE5', dark: '#66C4BA', contrastText: '#0B2223' },
+    secondary: { main: '#9CCEDB', light: '#B6E3ED', dark: '#7BBACB' },
+    success: { main: '#8ADBB6', light: '#AFEDD4', dark: '#69CAAA' },
+    error: { main: '#FFA09B', light: '#FFC8C3', dark: '#F78B89' },
+    warning: { main: '#FFD083', light: '#FFE2AC', dark: '#F4BA65' },
+    info: { main: '#95CDF5', light: '#B6DFFF', dark: '#7FB8E4' },
     background: {
       default: '#0B1214',
       paper: '#17171C',
     },
     text: {
       primary: '#F2F2F0',
-      secondary: '#9C9C97',
+      secondary: '#BAC9CD',
     },
     divider: 'rgba(255,255,255,0.09)',
   },

@@ -19,7 +19,8 @@ import {
   CardContent,
   Chip,
 } from '@mui/material';
-import { Download as DownloadIcon, FileDownload as FileIcon } from '@mui/icons-material';
+import DownloadIcon from '@mui/icons-material/Download';
+import FileIcon from '@mui/icons-material/FileDownload';
 import type { Compound } from '../../types/api';
 import { ExportService, type ExportFormat, type ExportOptions } from '../../services/export/ExportService';
 

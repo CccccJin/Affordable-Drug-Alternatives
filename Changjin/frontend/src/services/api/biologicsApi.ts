@@ -1,5 +1,5 @@
 import { samePresentation, verifiedFollowRule } from './biologicRelationship.ts';
-import { releaseInfo, type WireRelease } from './release.ts';
+import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import type {
   BiologicFamily,
   BiologicMember,
@@ -135,7 +135,7 @@ export const loadBiologics = async (): Promise<BiologicsData> => {
     if (!response.ok) {
       throw new Error(`Could not load biologics data (${response.status})`);
     }
-    const wire = (await response.json()) as WirePayload;
+    const wire = await readSnapshotJson<WirePayload>('biologics.json', response);
     cache = {
       meta: expandMeta(wire.meta),
       families: wire.groups.map(expandFamily),

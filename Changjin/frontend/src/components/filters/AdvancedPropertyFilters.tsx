@@ -13,11 +13,9 @@ import {
   Paper,
   Chip,
 } from '@mui/material';
-import {
-  ExpandMore as ExpandMoreIcon,
-  Clear as ClearIcon,
-  TuneOutlined as TuneIcon,
-} from '@mui/icons-material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ClearIcon from '@mui/icons-material/Clear';
+import TuneIcon from '@mui/icons-material/TuneOutlined';
 
 export interface PropertyFilters {
   molWeightMin?: number;
@@ -326,7 +324,7 @@ export const AdvancedPropertyFilters: React.FC<AdvancedPropertyFiltersProps> = (
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <TuneIcon color={hasActiveFilters ? 'primary' : 'disabled'} fontSize="small" />
-            <Typography variant="h6">
+            <Typography component="h2" variant="h6">
               Property filters
             </Typography>
             {hasActiveFilters && (

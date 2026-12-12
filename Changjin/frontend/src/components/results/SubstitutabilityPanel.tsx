@@ -4,7 +4,6 @@ import type { Compound } from '../../types/api';
 import { useSubstitutability } from '../../hooks/useSubstitutability';
 import { EquivalenceGroupCard } from '../substitutability/EquivalenceGroupCard';
 import { groupKey } from '../substitutability/groups';
-import { oldestSource } from '../../services/api/release';
 import { ClinicalDisclaimer } from '../substitutability/ClinicalDisclaimer';
 import { NadacDisclaimer } from '../substitutability/NadacDisclaimer';
 
@@ -42,7 +41,7 @@ export const SubstitutabilityPanel: React.FC<SubstitutabilityPanelProps> = ({ co
 
       {result.status === 'found' && (
         <>
-          <ClinicalDisclaimer generated={oldestSource(result.meta)} />
+          <ClinicalDisclaimer records={[result.meta]} />
 
           <Typography variant="body2" sx={{ mb: 1 }}>
             These groups are indexed by the selected name. They do not compare it with your structure query.

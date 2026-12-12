@@ -1,9 +1,9 @@
+import { isProductId } from '../substitutability/groups';
 import type { Product } from './compareProducts';
-import nadac from '../../data/nadac.json';
+import nadac from '../../data/nadac.json' with { type: 'json' };
 
 export const MAX_ITEMS = 200;
 export const MAX_BYTES = 1024 * 1024;
-const ID = /^(?:NDA|ANDA|BLA)\d{6}\/\d{3}$/;
 const SCHEMA = 'fda-product-review/v1';
 const invalidReview = () => new Error('Choose a valid JSON review downloaded from this page.');
 
@@ -13,7 +13,7 @@ export function parseList(text: string) {
   text.split(/\r\n?|\n/).forEach((line, index) => {
     const id = line.trim().replace(/^"([^"]*)"$/, '$1').toUpperCase();
     if (!id || (index === 0 && id === 'PRODUCT_ID')) return;
-    if (!ID.test(id)) invalid.push(index + 1);
+    if (!isProductId(id)) invalid.push(index + 1);
     else if (unique.has(id)) duplicates.push(index + 1);
     else unique.add(id);
     if (unique.size > MAX_ITEMS) throw new Error('Review up to 200 distinct product IDs at a time.');
@@ -74,7 +74,7 @@ export function readPrevious(text: string): Previous {
   }
   const products = new Map<string, Evidence | null>();
   for (const row of input.records) {
-    if (typeof row?.id !== 'string' || !ID.test(row.id) || products.has(row.id)) throw invalidReview();
+    if (typeof row?.id !== 'string' || !isProductId(row.id) || products.has(row.id)) throw invalidReview();
     products.set(row.id, parseEvidence(row.current));
   }
   return { snapshot: input.snapshot, products };

@@ -22,6 +22,7 @@ import type {
   PostProcessingResult,
   PropertyFilters,
 } from '../../types/api';
+import { readSnapshotJson } from './release.ts';
 import { InvalidSmilesError, rdkitService } from '../rdkit/rdkitService';
 import {
   loadFingerprintCorpus,
@@ -155,11 +156,13 @@ const loadSynonyms = async () => {
   if (!synonymRequest) {
     synonymRequest = fetch(baseUrl() + 'data/synonyms.json', { cache: 'no-cache' }).then(async response => {
       if (!response.ok) throw new Error('ChEMBL synonyms are unavailable. Retry or use a ChEMBL ID.');
-      const data = await response.json();
+      const data = await readSnapshotJson<{ aliases: Synonyms; compounds_sha256?: string }>(
+        'synonyms.json', response,
+      );
       if (!data.aliases || (typeof __COMPOUNDS_SHA__ !== 'undefined' && data.compounds_sha256 !== __COMPOUNDS_SHA__)) {
         throw new Error('Compound names are from a different release. Refresh to retry.');
       }
-      return data.aliases as Synonyms;
+      return data.aliases;
     }).catch(error => {
       synonymRequest = undefined;
       throw error;
@@ -175,12 +178,12 @@ const loadCompounds = async (): Promise<CompoundCorpus> => {
 };
 
 const fetchCompounds = async (): Promise<CompoundCorpus> => {
-  const response = await fetch(dataUrl());
+  const response = await fetch(dataUrl(), { cache: 'no-cache' });
   if (!response.ok) {
     throw new Error(`Could not load static compound data (${response.status})`);
   }
 
-  const wire = (await response.json()) as WireCompound[];
+  const wire = await readSnapshotJson<WireCompound[]>('compounds.json', response);
   const records: StaticCompoundRecord[] = new Array(wire.length);
   const byName = new Map<string, number>();
   const byId = new Map<string, number>();
@@ -226,11 +229,11 @@ export const loadDescriptors = async (): Promise<void> => {
 
   descriptorsInFlight = (async () => {
     const corpus = await loadCompounds();
-    const response = await fetch(`${baseUrl()}data/descriptors.json`);
+    const response = await fetch(`${baseUrl()}data/descriptors.json`, { cache: 'no-cache' });
     if (!response.ok) {
       throw new Error(`Could not load descriptors (${response.status})`);
     }
-    const payload = (await response.json()) as WireDescriptors;
+    const payload = await readSnapshotJson<WireDescriptors>('descriptors.json', response);
 
     if (payload.rows.length !== corpus.records.length) {
       // Row alignment is the whole contract between the two files. A mismatch
