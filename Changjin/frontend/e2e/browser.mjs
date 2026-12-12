@@ -1621,8 +1621,8 @@ test('a full 200-product review with the most packages can be downloaded, compar
 
 test('a missing FDA page script offers a reload at the same link and leaves navigation available', async () => {
   const route = '/alternatives?drug=Lipitor%2020%20mg';
-  await page.route(/\/assets\/CheaperAlternatives-[^/]+\.js(?:\?|$)/,
-    r => r.fulfill({ status: 503, body: 'unavailable' }), { times: 1 });
+  const unavailable = /\/assets\/CheaperAlternatives-[^/]+\.js(?:\?|$)/;
+  await page.route(unavailable, r => r.fulfill({ status: 503, body: 'unavailable' }));
   await go(route);
   await byRole('heading', 'This page could not load').waitFor();
   assert.equal(new URL(page.url()).hash, '#' + route);
@@ -1630,6 +1630,7 @@ test('a missing FDA page script offers a reload at the same link and leaves navi
   await byRole('heading', 'Search history').waitFor();
   await page.goBack();
   await byRole('heading', 'This page could not load').waitFor();
+  await page.unroute(unavailable);
   await byRole('button', 'Reload page').click();
   await visible(/1 equivalence group for Lipitor 20 mg/i);
   assert.equal(new URL(page.url()).hash, '#' + route);
@@ -2477,4 +2478,74 @@ test('both selected FDA IDs and applicants remain readable beside the product co
     }
     await noOverflow();
   }
+});
+
+test('opening a slow lookup replaces the old page immediately and navigating away cancels the transition', async () => {
+  let finish;
+  const held = new Promise(resolve => { finish = resolve; });
+  const chunk = /\/assets\/CheaperAlternatives-[^/]+\.js(?:\?|$)/;
+  await page.route(chunk, async route => {
+    await held;
+    await route.continue();
+  });
+  await go('/history');
+  await byRole('heading', 'Search history').waitFor();
+  const started = page.waitForRequest(chunk);
+  const received = page.waitForResponse(chunk);
+  try {
+    await byRole('link', 'FDA lookup').click();
+    await started;
+    await byRole('status', 'Loading page').waitFor({ timeout: 2000 });
+    assert.equal(await byRole('heading', 'Search history').count(), 0);
+    await byRole('link', 'History').click();
+    await byRole('heading', 'Search history').waitFor();
+  } finally {
+    finish();
+  }
+  await (await received).finished();
+  await byRole('heading', 'Search history').waitFor();
+  assert.equal(new URL(page.url()).hash, '#/history');
+  await byRole('link', 'FDA lookup').click();
+  await byRole('heading', 'FDA product lookup').waitFor();
+  await noOverflow();
+});
+
+test('a cold lookup can show its form and request the indexes without waiting for a timer', async () => {
+  // Script and data downloads use the real network. Freeze only the page clock,
+  // so the assertion does not depend on machine speed or CDN latency.
+  const start = Date.parse(meta.generated + 'T12:00:00Z');
+  await page.clock.install({ time: new Date(start) });
+  await page.clock.pauseAt(new Date(start + 60000));
+  try {
+    const responses = Promise.all(['biologics', 'substitutability'].map(name =>
+      page.waitForResponse(r => r.url().endsWith('/' + name + '.json'))));
+    await go('/alternatives?drug=Lipitor%2020%20mg');
+    await byRole('heading', 'FDA product lookup').waitFor({ timeout: process.env.SITE_URL ? 25000 : 2500 });
+    assert.ok((await responses).every(response => response.ok()));
+  } finally {
+    await page.clock.resume();
+  }
+  await visible(/1 equivalence group for Lipitor 20 mg/i);
+  await noOverflow();
+});
+
+test('returning after a transient route failure retries the module and preserves the exact pair', async () => {
+  const params = new URLSearchParams({ drug: 'Cialis 20 mg', first: 'NDA021368/003',
+    second: 'ANDA216932/001', snapshot });
+  const url = '/alternatives?' + params;
+  let requests = 0;
+  await page.route(/\/assets\/CheaperAlternatives-[^/]+\.js(?:\?|$)/, route => {
+    if (++requests === 1) return route.fulfill({ status: 503, body: 'unavailable' });
+    return route.continue();
+  });
+  await go(url);
+  await byRole('heading', 'This page could not load').waitFor();
+  await byRole('link', 'History').click();
+  await byRole('heading', 'Search history').waitFor();
+  await page.goBack();
+  await visible(/No shared TE code/);
+  assert.equal(requests, 2);
+  assert.equal(new URL(page.url()).hash, '#' + url);
+  assert.equal(await page.getByLabel('First product').inputValue(), params.get('first'));
+  assert.equal(await page.getByLabel('Second product').inputValue(), params.get('second'));
 });
