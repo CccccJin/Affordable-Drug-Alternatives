@@ -2720,3 +2720,19 @@ test('cluster numbers remain visible and selected members stay readable in both 
     await noOverflow();
   }
 });
+
+test('an open theme hint is accessible inside the header and can be dismissed with Escape', async () => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await go('/alternatives?drug=Lipitor%2020%20mg');
+  await visible(/1 equivalence group for Lipitor 20 mg/);
+  const toggle = byRole('button', /Switch to (light|dark) mode/);
+  await toggle.hover();
+  const hint = page.getByRole('tooltip');
+  await hint.waitFor();
+  assert.equal(await hint.innerText(), await toggle.getAttribute('aria-label'));
+  assert.equal(await page.getByRole('banner').getByRole('tooltip').count(), 1);
+  const bounds = await hint.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 376);
+  await page.keyboard.press('Escape');
+  await hint.waitFor({ state: 'hidden' });
+});

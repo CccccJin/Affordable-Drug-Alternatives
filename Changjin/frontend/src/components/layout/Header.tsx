@@ -180,7 +180,10 @@ export const Header: React.FC = () => {
               </Button>
             ))}
           </Box>
-          <Tooltip title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}>
+          <Tooltip
+            title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+            slotProps={{ popper: { disablePortal: true } }}
+          >
             <IconButton
               aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
               onClick={() => {
