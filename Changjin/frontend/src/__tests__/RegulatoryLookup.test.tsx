@@ -9,6 +9,7 @@ import { __resetAtcCache } from '../services/api/atcApi';
 
 const drug = {
   meta: { snapshot: 'fixture123', orange_book: 'products.txt', generated: '2026-12-12',
+    rules: { A1: { grade: 'A', meaning: 'Catalogue wording for this release.', action: 'unused' } },
     nadac_week: '2026-12-09', openfda_ndc: '2026-12-11', cost_basis: 'acquisition_cost',
     coverage: { groups: 1, with_acquisition_cost_saving: 1, members: 2 } },
   groups: [{ i: 'TEST', df: 'TABLET', r: 'ORAL', s: '20MG', n: 2, sv: -22, su: 'EA',
@@ -79,6 +80,7 @@ it('round-trips explicit products, their release and a directional NADAC compari
   show('/alternatives?drug=brand&first=NDA001222%2F003&second=ANDA100012%2F001&snapshot=fixture123');
   expect(await screen.findByRole('table', { name: /selected products/i })).toHaveTextContent('00002000101');
   expect(screen.getByText(/22.0% higher than the first/i)).toBeInTheDocument();
+  expect(screen.getByText('Catalogue wording for this release.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /download evidence/i })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('First product'), { target: { value: 'ANDA100012/001' } });
   expect(screen.queryByRole('table', { name: /selected products/i })).toBeNull();

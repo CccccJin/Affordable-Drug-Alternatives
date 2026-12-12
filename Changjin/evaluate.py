@@ -255,11 +255,14 @@ class Evaluator:
         for stratum in ("hard_negative", "medium_negative", "easy_negative"):
             negs = verdicts[stratum]
             fp = sum(1 for r in negs if r["grade"] == "A")
-            m = Metrics(tp=pos_tp, fp=fp, fn=pos_fn, tn=len(negs) - fp)
+            unresolved = sum(r["grade"] == "U" for r in negs)
+            assessed = len(negs) - unresolved
+            m = Metrics(tp=pos_tp, fp=fp, fn=pos_fn, tn=assessed - fp)
             out["by_stratum"][stratum] = {
                 "n_negatives": len(negs),
+                "unresolved": unresolved,
                 "false_positives": fp,
-                "specificity": (len(negs) - fp) / len(negs) if negs else None,
+                "specificity": m.tn / assessed if assessed else None,
                 **m.as_dict(),
                 "grade_breakdown": self._breakdown(negs),
             }
@@ -334,11 +337,11 @@ class Evaluator:
                                 "top1": None, "correct": False,
                                 "reason": "adjudicator returned no grade-A alternative"})
                 continue
-            anchor = pc._price_product(matched) if pc else None
+            anchor = pc._quote_product(matched) if pc else None
             comparable = []
             if anchor and anchor.priced:
                 for item in cands:
-                    quote = pc._price_product(item)
+                    quote = pc._quote_product(item)
                     if (quote.priced and anchor.pricing_unit == quote.pricing_unit
                             and equivalent_codes(anchor.te_code) & equivalent_codes(quote.te_code)):
                         comparable.append((quote.acquisition_cost, item))

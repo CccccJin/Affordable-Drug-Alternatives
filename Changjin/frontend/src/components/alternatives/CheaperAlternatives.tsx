@@ -24,7 +24,7 @@ import type { BiologicFamily, EquivalenceGroup } from '../../types/api';
 import { oldestSource, SnapshotMismatch } from '../../services/api/release';
 import { useAlternatives } from '../../hooks/useAlternatives';
 import { EquivalenceGroupCard } from '../substitutability/EquivalenceGroupCard';
-import { groupKey, switchPair } from '../substitutability/groups';
+import { groupKey, groupLabel, switchPair } from '../substitutability/groups';
 import { ClinicalDisclaimer } from '../substitutability/ClinicalDisclaimer';
 import { NadacDisclaimer } from '../substitutability/NadacDisclaimer';
 import { formatAmount, numberCell } from '../substitutability/format';
@@ -69,7 +69,7 @@ const HighlightTable: React.FC<{ groups: EquivalenceGroup[]; onPick: (name: stri
                 <Button size="small" onClick={event => { event.stopPropagation(); onPick(pair.brand.tradeName); }}>
                   {pair.brand.tradeName}
                 </Button>
-                <Typography variant="caption" display="block">{group.strength} · per {pair.brand.pricingUnit}</Typography>
+                <Typography variant="caption" display="block">{groupLabel(group)} · {group.strength} · per {pair.brand.pricingUnit}</Typography>
               </TableCell>
               <TableCell>{pair.generic.tradeName}</TableCell>
               <TableCell sx={numberCell}>{formatAmount(pair.brand.acquisitionCost)}</TableCell>
@@ -126,8 +126,8 @@ const BiologicHighlightTable: React.FC<{
                   sx={{ ml: 0.5 }}
                 />
               </TableCell>
-              <TableCell sx={numberCell}>{formatAmount(saving.fromPrice)}</TableCell>
-              <TableCell sx={numberCell}>{formatAmount(saving.toPrice)}</TableCell>
+              <TableCell sx={numberCell}>{formatAmount(saving.fromAcquisitionCost)}</TableCell>
+              <TableCell sx={numberCell}>{formatAmount(saving.toAcquisitionCost)}</TableCell>
               <TableCell sx={{ ...numberCell, fontWeight: 700, color: 'success.dark' }}>
                 {saving.savingPercent.toFixed(1)}%
               </TableCell>
@@ -190,7 +190,9 @@ export const CheaperAlternatives: React.FC = () => {
 
       <ClinicalDisclaimer generated={oldest} />
       <Tabs value={batch ? 'review' : direct ? 'atc' : 'fda'} aria-label="Lookup source"
-        variant="scrollable" allowScrollButtonsMobile sx={{ mb: 2 }}
+        variant="fullWidth" sx={{ mb: 2, '& .MuiTab-root': {
+          minWidth: 0, px: { xs: 0.5, sm: 2 }, fontSize: { xs: '0.75rem', sm: '0.875rem' }, lineHeight: 1.3,
+        } }}
         onChange={(_, value) => {
           setDraft('');
           setSearchParams(value === 'fda' ? {} : { view: value });

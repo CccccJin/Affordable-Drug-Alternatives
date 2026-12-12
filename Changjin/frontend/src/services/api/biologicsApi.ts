@@ -1,3 +1,4 @@
+import { samePresentation, verifiedFollowRule } from './biologicRelationship.ts';
 import { releaseInfo, type WireRelease } from './release.ts';
 import type {
   BiologicFamily,
@@ -73,9 +74,9 @@ const expandSaving = (s: WireSaving): BiologicSaving => ({
   strength: s.s,
   device: s.device,
   rule: s.rule,
-  fromPrice: s.fp,
+  fromAcquisitionCost: s.fp,
   toName: s.to,
-  toPrice: s.tp,
+  toAcquisitionCost: s.tp,
   grade: s.g,
   savingPercent: s.sv,
 });
@@ -86,9 +87,7 @@ const expandFamily = (g: WireGroup): BiologicFamily => {
   const members = g.mem.map(m => {
     const expanded = expandMember(m);
     if ((named && m.lt === '351(a)' && m.g === 'reference') ||
-        (named && m.ref === named && m.no &&
-         ((m.rule === 'A3' && m.g === 'A' && m.lt === '351(k) Interchangeable') ||
-          (m.rule === 'B4' && m.g === 'B' && m.lt === '351(k) Biosimilar')))) return expanded;
+        (named && m.ref === named && verifiedFollowRule(expanded))) return expanded;
     return { ...expanded, grade: 'unverified' as const, rule: '' };
   });
   const savings = g.sav.filter(s => {
@@ -97,9 +96,8 @@ const expandFamily = (g: WireGroup): BiologicFamily => {
     const b = members.find(m => m.ndc === s.tn);
     return a && b && a.blaNumber !== b.blaNumber && a.grade === 'reference'
       && a.tradeName === s.from && b.tradeName === s.to && b.rule && b.rule === s.rule
-      && b.grade === s.g && a.strength === b.strength && b.strength === s.s
-      && a.device === b.device && b.device === s.device && a.route === b.route
-      && a.dosageForm === b.dosageForm && a.effectiveDate && b.effectiveDate
+      && b.grade === s.g && samePresentation(a, b) && b.strength === s.s
+      && b.device === s.device && a.effectiveDate && b.effectiveDate
       && a.pricingUnit === s.u && b.pricingUnit === s.u
       && a.acquisitionCost === s.fp && b.acquisitionCost === s.tp
       && Math.abs((1 - s.tp / s.fp) * 100 - s.sv) <= 0.050001;

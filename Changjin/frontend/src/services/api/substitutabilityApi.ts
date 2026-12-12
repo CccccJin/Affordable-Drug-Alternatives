@@ -129,9 +129,10 @@ const indexKey = (name: string): string =>
   name.trim().toUpperCase().replace(/\s+/g, ' ');
 
 const milligrams = (mass: string) => {
-  const match = /^(\d+(?:\.\d+)?)\s*(MCG|UG|MG|G)$/.exec(mass);
+  const match = /^(\d+(?:\.\d+)?|\.\d+)\s*(MCG|UG|\u039CG|MG|GM|G)$/.exec(mass);
   if (!match) return null;
-  const factor = match[2] === 'G' ? 1000 : match[2] === 'MG' ? 1 : 0.001;
+  // Both micro signs (µ, μ) uppercase to Greek capital mu. FDA also writes GM for gram.
+  const factor = ['G', 'GM'].includes(match[2]) ? 1000 : match[2] === 'MG' ? 1 : 0.001;
   return Number((Number(match[1]) * factor).toPrecision(12));
 };
 
@@ -144,7 +145,7 @@ export const lookupGroups = (
   let name = indexKey(prefName);
   let amount: number | null = null;
   if (!Array.isArray(data.nameIndex[name])) {
-    const parts = /^(.+?)\s+(\d+(?:\.\d+)?\s*(?:MCG|UG|MG|G))$/.exec(name);
+    const parts = /^(.+?)\s+([\d.]+\s*[A-Z\u039C]+)$/.exec(name);
     if (!parts) return [];
     name = parts[1];
     amount = milligrams(parts[2]);

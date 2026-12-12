@@ -153,8 +153,8 @@ def test_all_four_strata_are_present_in_test(payload):
 
 
 @needs_evalset
-def test_every_rxcui_denotes_the_strength_it_is_labelled_with(payload):
-    """Regression: the pair's RXCUI must BE the strength the pair claims.
+def test_legacy_manifest_has_at_least_one_strength_in_common(payload):
+    """The frozen sample checks overlap only. New labels require all components.
 
     Two bugs lived here. First, falling back to "any RXCUI for this application"
     labelled a 30 MG Prevacid pair with the 15 MG concept. Then the NDC-based
@@ -246,6 +246,28 @@ def test_metrics_handle_empty_denominators():
     assert Metrics().precision is None
     assert Metrics().recall is None
     assert Metrics(tp=0, fp=5, fn=5).f1 == 0.0
+
+
+def test_unresolved_negatives_are_reported_separately_from_true_negatives():
+    from types import SimpleNamespace
+    from evaluate import Evaluator
+
+    class Judge:
+        def judge(self, left, right):
+            return SimpleNamespace(grade=right[0], rule_id=right)
+
+    ev = Evaluator.__new__(Evaluator)
+    ev.adj = Judge()
+    ev.pairs = [dict(stratum=stratum, rxcui_a="1", rxcui_b=rule, note="fixture")
+                for stratum, codes in (("positive", ["A1", "U0"]),
+                                       ("easy_negative", ["A1", "D1", "U3"]),
+                                       ("hard_negative", ["U2"])) for rule in codes]
+    result = ev.layer2(progress=False)
+    assert result["positives"]["recall"] == 0.5
+    easy = result["by_stratum"]["easy_negative"]
+    assert (easy["n_negatives"], easy["unresolved"], easy["tn"], easy["fp"]) == (3, 1, 1, 1)
+    assert easy["specificity"] == 0.5
+    assert result["by_stratum"]["hard_negative"]["specificity"] is None
 
 
 def test_ab_equivalence_ground_truth_rules():
@@ -362,6 +384,34 @@ def test_new_eval_labels_respect_the_fill_of_each_concept(tmp_path, monkeypatch)
     assert builder.rxcuis("NDA1", "50MG/25ML (2MG/ML)") == ["2"]
 
 
+def test_new_eval_labels_match_all_components_even_when_their_order_differs(tmp_path, monkeypatch):
+    import sqlite3
+    from subst_data import build_db, rxnav
+
+    class Rx:
+        def _get(self, path, **params):
+            assert params["tty"] == "SCDC"
+            labels = {"1": ("Y 100 MG", "X 10 MG"), "2": ("Y 10 MG", "X 100 MG"),
+                      "3": ("X 10 MG",), "4": ("X 10 MG", "Y 25 MG")}
+            return {"relatedGroup": {"conceptGroup": [
+                {"tty": "SCDC", "conceptProperties": [
+                    {"name": n} for n in labels[path.split("/")[1]]]}]}}
+
+    db = tmp_path / "labels.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA)
+        conn.execute("INSERT INTO ndc_product (ndc9,active_ingredients) VALUES ('1',?)",
+                     (json.dumps([{"strength": "10 mg"}, {"strength": "100 mg"}]),))
+        for cui in "1234":
+            conn.execute("INSERT INTO map_rxcui_appl VALUES (?, '1', 'NDA1', 'N', 1, 0)", (cui,))
+    monkeypatch.setattr(rxnav, "get_backend", Rx)
+    builder = ES.Builder(db)
+    assert builder.rxcuis("NDA1", "10MG;100MG", ingredient="X; Y") == ["1"]
+    assert builder.rxcuis("NDA1", "10MG;100MG", ingredient="Y; X") == ["2"]
+    assert builder.rxcuis("NDA1", "10MG;100MG") == []
+    assert builder.rxcuis("NDA1", "10MG", ingredient="X") == ["3"]
+
+
 def test_evaluation_keeps_a_query_conflict_in_the_denominator_but_withholds_the_candidate():
     import sqlite3
     from evaluate import Evaluator
@@ -387,3 +437,83 @@ def test_evaluation_keeps_a_query_conflict_in_the_denominator_but_withholds_the_
     assert outcome["examples"][0]["top1"] is None
     assert outcome["query_conflicts"] == 1 and outcome["no_recommendation"] == 1
     ev.adj.conn.close()
+
+
+def test_combination_queries_bind_each_amount_to_its_ingredient(tmp_path):
+    import sqlite3
+    from subst_data import build_db
+    from subst_data.grade import Adjudicator, parse_strength
+    from subst_data.rxnav import Concept
+
+    class Rx:
+        def concept(self, cui):
+            fields = {"1": ("X 10 MG", "Y 100 MG"), "2": ("Y 100 MG", "X 25 MG"),
+                      "3": ("Y 100 MG", "X 10 MG"), "4": ("Y 10 MG", "X 100 MG"),
+                      "5": ("X 10 MG",), "6": ("Y 10 MG", "X 10 MG")}
+            return Concept(cui, tty="SCD", strengths=fields[cui], dose_forms=("Oral Tablet",),
+                           ndc9=(cui,), atc=("A01AA01",))
+
+    db = tmp_path / "combo.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA)
+        for cui in "123456":
+            app = "NDA000001" if cui == "1" else "ANDA000002"
+            conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES (?,?)", (cui, app))
+        for app in ("NDA000001", "ANDA000002"):
+            for i, amount in enumerate(("10MG;100MG", "25MG;100MG", "100MG;10MG", "10MG;10MG")):
+                conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
+                             "strength,dosage_form,route,mkt_type,te_code) "
+                             "VALUES (?,?,'X; Y','X Y',?,'TABLET','ORAL','RX','AB')", (app, str(i), amount))
+    adj = Adjudicator(db, backend=Rx())
+    for other in "2456":
+        assert adj.judge("1", other).grade != "A"
+    assert adj.judge("1", "3").rule_id == "A1"
+    assert {m["strength"] for m in adj.a_grade_group("6")[1]} == {"10MG;10MG"}
+    assert parse_strength(".5 MG") == parse_strength("0.5 MG") != parse_strength("5 MG")
+
+
+def test_a_shared_total_or_an_unverified_ndc_strength_cannot_pin_a_concentration(tmp_path):
+    import sqlite3
+    from subst_data import build_db
+    from subst_data.grade import Adjudicator, parse_strength
+    from subst_data.rxnav import Concept
+
+    class Rx:
+        def concept(self, cui):
+            values = {"1": ("X 5 MG/ML",), "2": ("X 5 MG/5 ML",), "3": ("X 1 MG/ML",),
+                      "4": ("X 5 MG",), "5": (), "6": ("X 5 MG/0 ML",)}
+            return Concept(cui, tty="SCD", strengths=values[cui], dose_forms=("Injection",),
+                           ndc9=(cui,), atc=("A01AA01",))
+
+    db = tmp_path / "dilutions.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA)
+        for cui in "123456":
+            app = "NDA000001" if cui == "1" else "ANDA000002"
+            conn.execute("INSERT INTO ndc_product (ndc9,appl_no,active_ingredients) VALUES (?,?,?)",
+                         (cui, app, '[{"name":"X","strength":"5 MG/ML"}]'))
+        for app in ("NDA000001", "ANDA000002"):
+            for i, amount in enumerate(("5MG/ML", "5MG/5ML (1MG/ML)")):
+                conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
+                             "strength,dosage_form,route,mkt_type,te_code) "
+                             "VALUES (?,?,'X','X',?,'INJECTION','INTRAVENOUS','RX','AP')", (app, str(i), amount))
+    adj = Adjudicator(db, backend=Rx())
+    for other in "23456":
+        assert adj.judge("1", other).grade != "A", other
+    assert {r["strength"] for r in adj.a_grade_group("1")[1]} == {"5MG/ML"}
+    assert {r["strength"] for r in adj.a_grade_group("2")[1]} == {"5MG/5ML (1MG/ML)"}
+    assert not adj.a_grade_group("5")[1]
+    assert parse_strength("1,000 UNITS") == parse_strength("1000 UNITS")
+    assert parse_strength("1,000 MG") != parse_strength("0 MG")
+
+
+@needs_evalset
+@pytest.mark.parametrize("a,b,expected", [
+    ("197443", "197444", "10MG;100MG"),
+    ("1000000", "1000001", "EQ 5MG BASE;12.5MG;40MG"),
+])
+def test_real_multistrength_applications_do_not_bridge_combinations(a, b, expected):
+    from subst_data.grade import Adjudicator
+    adj = Adjudicator(offline=True)
+    assert adj.judge(a, b).grade != "A"
+    assert {row["strength"] for row in adj.a_grade_group(a)[1]} == {expected}

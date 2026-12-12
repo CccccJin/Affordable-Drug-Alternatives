@@ -28,7 +28,7 @@ OUT_PATH = (Path(__file__).resolve().parents[1]
 def build_payload(conn) -> dict:
     from .product_costs import product_quotes
 
-    prices = product_quotes(conn)
+    quotes = product_quotes(conn)
     stats = {(r["section"], r["metric"]): r for r in conn.execute("SELECT * FROM build_stat")}
 
     def note(section, metric):
@@ -56,7 +56,7 @@ def build_payload(conn) -> dict:
             continue
         members = []
         for r in rows:
-            entries = prices.get((r["appl_no"], r["product_no"]))
+            entries = quotes.get((r["appl_no"], r["product_no"]))
             priced = entries[0] if entries else None
             members.append({
                 "a": r["appl_no"], "no": r["product_no"], "t": r["trade_name"], "m": r["applicant"],

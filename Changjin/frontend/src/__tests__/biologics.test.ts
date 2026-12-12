@@ -94,6 +94,9 @@ describe('grade within a family', () => {
   it('records whether the cheapest follow-on is substitutable', async () => {
     const data = await loadBiologics();
     expect(data.families[0].savings[0].grade).toBe('A');
+    expect(data.families[0].savings[0]).toMatchObject({
+      rule: 'A3', fromAcquisitionCost: 3366.12, toAcquisitionCost: 478.65, pricingUnit: 'EA',
+    });
   });
 });
 

@@ -291,6 +291,10 @@ def test_a_multicode_anchor_does_not_authorise_a_cross_subgroup_difference(tmp_p
     assert "higher" in result.explain().lower()
     assert "A1" in result.explain() and "AB1" in result.explain()
     assert result.to_dict()["shared_codes"] == ["AB1"]
+    assert result.cheapest_generic.min_acquisition_cost == 11
+    assert result.to_dict()["cheapest_generic"]["max_acquisition_cost"] == 11
+    # Keep the original Python and JSON field names for existing integrations.
+    assert result.cheapest_generic.price_min == result.to_dict()["cheapest_generic"]["price_max"] == 11
     assert "00000000401" in result.explain()
     from subst_data.sanity_check import Row, render
     report = render([Row("1", "BRAND", "X", result)])

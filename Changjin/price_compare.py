@@ -33,13 +33,13 @@ __all__ = ["compare", "PriceComparator", "PriceComparison", "PricedProduct",
            "NADAC_DISCLAIMER"]
 
 #: A NADAC row older than this is reported but flagged: CMS stops surveying
-#: products that leave the market, so the price may no longer be obtainable.
+#: products that leave the market, so an older acquisition cost may no longer apply.
 STALE_AFTER_DAYS = 180
 
 
 @dataclass
 class PricedProduct:
-    """One Orange Book product in the group, with its NADAC price attached."""
+    """One Orange Book product in the group, with its NADAC acquisition cost attached."""
 
     appl_no: str
     product_no: str
@@ -51,6 +51,7 @@ class PricedProduct:
     is_originator: bool
     is_rld: bool
     acquisition_cost: float | None = None
+    # Constructor fields retained for older clients. New code uses the named accessors below.
     price_min: float | None = None
     price_max: float | None = None
     pricing_unit: str | None = None
@@ -62,6 +63,14 @@ class PricedProduct:
     n_ndcs_priced: int = 0
     ndc_examples: list[str] = field(default_factory=list)
     unpriced_reason: str | None = None
+
+    @property
+    def min_acquisition_cost(self) -> float | None:
+        return self.price_min
+
+    @property
+    def max_acquisition_cost(self) -> float | None:
+        return self.price_max
 
     @property
     def priced(self) -> bool:
@@ -97,7 +106,10 @@ class PriceComparison:
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        d["disclaimer"] = self.disclaimer
+        for product in [*d["products"], d["originator"], d["cheapest_generic"]]:
+            if product:
+                product["min_acquisition_cost"] = product["price_min"]
+                product["max_acquisition_cost"] = product["price_max"]
         return d
 
     @property
@@ -163,7 +175,7 @@ class PriceComparison:
 
 
 class PriceComparator:
-    """Prices the grade-A equivalence group around an RxNorm concept."""
+    """Compare NADAC acquisition costs within the verified Orange Book group."""
 
     def __init__(self, adjudicator: Adjudicator | None = None, offline: bool = False):
         self.adj = adjudicator or Adjudicator(offline=offline)
@@ -193,7 +205,7 @@ class PriceComparator:
         result.route = first["route"]
         result.strength = first["strength"]
 
-        priced = [self._price_product(m) for m in members]
+        priced = [self._quote_product(m) for m in members]
         result.n_priced = sum(1 for p in priced if p.priced)
 
         # Group units before ordering by acquisition cost. Keep missing amounts last.
@@ -249,7 +261,7 @@ class PriceComparator:
         return result
 
     # -- pricing -----------------------------------------------------------
-    def _price_product(self, row) -> PricedProduct:
+    def _quote_product(self, row) -> PricedProduct:
         out = PricedProduct(
             appl_no=row["appl_no"], product_no=row["product_no"],
             trade_name=row["trade_name"], applicant=row["applicant"],
@@ -392,14 +404,14 @@ def main(argv=None):
                    help="skip the optional Part D macro cross-check source")
     f.set_defaults(func=_cmd_fetch)
 
-    b = sub.add_parser("build", help="load prices into the database")
+    b = sub.add_parser("build", help="load NADAC acquisition costs into the database")
     b.add_argument("--no-partd", action="store_true")
     b.set_defaults(func=_cmd_build)
 
-    d = sub.add_parser("demo", help="price four worked examples")
+    d = sub.add_parser("demo", help="compare acquisition costs for four worked examples")
     d.set_defaults(func=_cmd_demo)
 
-    c = sub.add_parser("compare", help="price the grade-A alternatives to one RXCUI")
+    c = sub.add_parser("compare", help="compare acquisition costs in a verified Orange Book group for one RXCUI")
     c.add_argument("rxcui")
     c.add_argument("--json", action="store_true")
     c.set_defaults(func=_cmd_compare)

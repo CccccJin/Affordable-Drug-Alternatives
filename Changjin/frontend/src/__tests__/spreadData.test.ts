@@ -3,7 +3,7 @@
  *
  * Both exist because breaking them produces a chart that looks fine and says
  * something false: mixing pricing units compares a tablet against a millilitre,
- * and a "spread" between two identical surveyed prices is a ratio of 1 drawn as
+ * and a "spread" between two identical surveyed acquisition costs is a ratio of 1 drawn as
  * though it were a finding.
  */
 import {
@@ -21,7 +21,7 @@ import type {
 } from '../types/api';
 
 const member = (
-  price: number | null,
+  acquisitionCost: number | null,
   unit: string | null = 'EA',
   isBrand = false,
   tradeName = 'GENERIC'
@@ -31,7 +31,7 @@ const member = (
   applicant: 'ACME',
   teCode: 'AB',
   isBrand,
-  acquisitionCost: price,
+  acquisitionCost,
   pricingUnit: unit,
 });
 
@@ -46,28 +46,30 @@ const group = (members: PricedMember[]): EquivalenceGroup => ({
 });
 
 describe('choosing what to plot', () => {
-  it('keeps a group with two or more surveyed prices in one unit', () => {
+  it('keeps a group with two or more surveyed acquisition costs in one unit', () => {
     const row = toSpreadRow(group([member(0.037), member(19.11, 'EA', true, 'LIPITOR')]));
     expect(row).not.toBeNull();
     expect(row!.lowest).toBeCloseTo(0.037, 6);
     expect(row!.highest).toBeCloseTo(19.11, 6);
     expect(row!.ratio).toBeCloseTo(19.11 / 0.037, 4);
     expect(row!.brandName).toBe('LIPITOR');
+    expect(row!.rule).toBe('A1');
+    expect(row!.acquisitionCosts).toEqual([0.037, 19.11]);
   });
 
   it('never mixes pricing units on one axis', () => {
-    // Three per EA, one per ML. Plotting all four would put a millilitre price
-    // on the same scale as a tablet price.
+    // Three per EA, one per ML. Plotting all four would put a millilitre amount
+    // on the same scale as a tablet amount.
     const row = toSpreadRow(group([
       member(0.04), member(0.09), member(1.20),
       member(880.0, 'ML'),
     ]));
     expect(row!.unit).toBe('EA');
     expect(row!.n).toBe(3);
-    expect(row!.prices).not.toContain(880.0);
+    expect(row!.acquisitionCosts).not.toContain(880.0);
   });
 
-  it('drops a group whose surveyed prices are all identical', () => {
+  it('drops a group whose surveyed acquisition costs are all identical', () => {
     // Real case: several Orange Book applications map to one surveyed NDC, so
     // four members report exactly the same NADAC figure.
     expect(toSpreadRow(group([
@@ -75,15 +77,15 @@ describe('choosing what to plot', () => {
     ]))).toBeNull();
   });
 
-  it('drops a group with only one surveyed price', () => {
+  it('drops a group with only one surveyed acquisition cost', () => {
     expect(toSpreadRow(group([member(0.037), member(null)]))).toBeNull();
   });
 
-  it('drops a group with no surveyed price at all', () => {
+  it('drops a group with no surveyed acquisition cost at all', () => {
     expect(toSpreadRow(group([member(null), member(null)]))).toBeNull();
   });
 
-  it('ignores a price that carries no unit', () => {
+  it('ignores an amount that carries no unit', () => {
     expect(toSpreadRow(group([member(0.037), member(19.11, null)]))).toBeNull();
   });
 
@@ -162,14 +164,14 @@ describe('collecting rows for the compounds on screen', () => {
   });
 });
 
-describe('price text', () => {
-  it('keeps five decimals on a generic unit price', () => {
+describe('acquisition cost text', () => {
+  it('keeps five decimals on a generic unit amount', () => {
     // $0.04 next to a brand at $19.11 would hide most of the 516x ratio the
     // row exists to show.
     expect(formatUnitAmount(0.03704)).toBe('$0.03704');
   });
 
-  it('uses two decimals once a price is above a dollar', () => {
+  it('uses two decimals once an amount is above a dollar', () => {
     expect(formatUnitAmount(19.11383)).toBe('$19.11');
   });
 
@@ -178,7 +180,7 @@ describe('price text', () => {
   });
 });
 
-describe('stacking tied prices', () => {
+describe('stacking tied amounts', () => {
   it('leaves an isolated point on the centre line', () => {
     expect(stackOffsets([10, 100, 200], 6, 20)).toEqual([0, 0, 0]);
   });
@@ -203,18 +205,18 @@ describe('stacking tied prices', () => {
     }
   });
 
-  it('buckets by column, so nearby but distinct prices still separate', () => {
+  it('buckets by column, so nearby but distinct amounts still separate', () => {
     const offsets = stackOffsets([10, 40], 6, 40);
     expect(offsets).toEqual([0, 0]);
   });
 });
 
-it('never plots disjoint TE subgroups as a single equivalent price spread', () => {
+it('never plots disjoint TE subgroups as a single acquisition cost spread', () => {
   const a = { ...member(1), teCode: 'AB1' };
   const b = { ...member(3), teCode: 'AB2' };
   const c = { ...member(4), teCode: 'AB1,AB2' };
   expect(toSpreadRow(group([a, b]))).toBeNull();
-  expect(toSpreadRow({ ...group([a, c]), sharedCode: 'AB1' })?.key).not.toBe(
-    toSpreadRow({ ...group([b, c]), sharedCode: 'AB2' })?.key,
+  expect(toSpreadRow({ ...group([a, c]), sharedCode: 'AB1', rule: 'A1' })?.key).not.toBe(
+    toSpreadRow({ ...group([b, c]), sharedCode: 'AB2', rule: 'A1' })?.key,
   );
 });

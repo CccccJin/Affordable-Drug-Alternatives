@@ -3,7 +3,7 @@ import type {
   EquivalenceGroup,
   SubstitutabilityData,
 } from '../../types/api';
-import { groupCode, groupKey } from '../substitutability/groups';
+import { groupCode, groupKey, ruleForCode } from '../substitutability/groups';
 import { lookupGroups } from '../../services/api/substitutabilityApi';
 
 /** One row represents one exact FDA subgroup and one NADAC pricing unit. */
@@ -16,9 +16,10 @@ export interface SpreadRow {
   strength: string;
   dosageForm: string;
   code: string;
+  rule: string;
   route: string;
-  /** Every surveyed price in the chosen unit, ascending. */
-  prices: number[];
+  /** Every surveyed acquisition cost in the chosen unit, ascending. */
+  acquisitionCosts: number[];
   /** The dearest brand-classified product, or null if none is surveyed. */
   brandAcquisitionCost: number | null;
   brandName: string | null;
@@ -61,11 +62,11 @@ export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
   );
   if (priced.length < 2) return null;
 
-  const prices = priced
+  const acquisitionCosts = priced
     .map(m => m.acquisitionCost as number)
     .sort((a, b) => a - b);
-  const lowest = prices[0];
-  const highest = prices[prices.length - 1];
+  const lowest = acquisitionCosts[0];
+  const highest = acquisitionCosts[acquisitionCosts.length - 1];
   if (!(highest > lowest)) return null;
 
   const brands = priced.filter(m => m.isBrand);
@@ -78,18 +79,19 @@ export const toSpreadRow = (group: EquivalenceGroup): SpreadRow | null => {
     key: [groupKey(group), code, unit].join('|'),
     route: group.route,
     code,
+    rule: group.rule ?? ruleForCode(code),
     ingredient: group.ingredient,
     strength: group.strength,
     dosageForm: group.dosageForm,
-    prices,
+    acquisitionCosts,
     brandAcquisitionCost: dearestBrand ? (dearestBrand.acquisitionCost as number) : null,
     brandName: dearestBrand ? dearestBrand.tradeName : null,
     lowest,
     highest,
     ratio: highest / lowest,
     unit,
-    n: prices.length,
-    sparse: prices.length < SPARSE_BELOW,
+    n: acquisitionCosts.length,
+    sparse: acquisitionCosts.length < SPARSE_BELOW,
   };
 };
 
@@ -116,9 +118,9 @@ export const spreadRowsFor = (
 };
 
 /**
- * Price text for the plot, at a precision that tracks magnitude.
+ * NADAC text for the plot, at a precision that tracks magnitude.
  *
- * Lives here rather than beside the component because generic unit prices run
+ * Lives here rather than beside the component because generic acquisition costs run
  * to five decimal places — atorvastatin is surveyed at $0.03704 — and rounding
  * those to two would print $0.04 beside a brand at $19.11, hiding most of the
  * ratio the row exists to show.
@@ -131,7 +133,7 @@ export const formatUnitAmount = (v: number): string =>
       : `$${v.toFixed(5)}`;
 
 /**
- * Vertical offsets so that products sharing a price are all visible.
+ * Vertical offsets so that products sharing an acquisition cost are all visible.
  *
  * Real NADAC data ties hard. Atorvastatin 20 mg has 18 surveyed products and
  * 17 of them sit within a fraction of a cent of each other: plotted straight

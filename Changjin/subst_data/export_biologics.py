@@ -105,7 +105,7 @@ def build_payload(conn) -> dict:
         "SELECT * FROM pb_product WHERE marketing_status='Rx' "
         "ORDER BY bla_no, product_no"
     ).fetchall()
-    prices = _acquisition_costs(conn, products)
+    quotes = _acquisition_costs(conn, products)
 
     # A family is a reference product plus everything licensed against it.
     # Multiple originators can share the same proper name.
@@ -114,7 +114,7 @@ def build_payload(conn) -> dict:
         key = reference_key(row)
         if not key:
             continue
-        quote = prices.get((row["appl_no"], row["product_no"]))
+        quote = quotes.get((row["appl_no"], row["product_no"]))
         families[key].append({
             "row": row, "b": row["bla_no"], "a": row["appl_no"], "no": row["product_no"],
             "t": row["proprietary_name"], "m": row["applicant"], "lt": row["license_type"],
@@ -202,7 +202,7 @@ def build_payload(conn) -> dict:
         "meta": {
             "purple_book": "purplebook.csv",
             "cost_disclaimer": NADAC_DISCLAIMER,
-            "rules": catalogue_payload(["A3", "B4", "B5"]),
+            "rules": catalogue_payload(["A3", "B4", "B5", "B6", "U3"]),
             "generated": date.today().isoformat(),
             # Every figure here is NADAC. Stated for a caller, not a reader.
             "cost_basis": "acquisition_cost",

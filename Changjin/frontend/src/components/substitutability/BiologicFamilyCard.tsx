@@ -17,6 +17,7 @@ import {
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { BiologicFamily, BiologicMember } from '../../types/api';
+import { samePresentation, verifiedFollowRule } from '../../services/api/biologicRelationship';
 import { productId } from './groups';
 import { formatAmount, monoCell, numberCell } from './format';
 
@@ -45,34 +46,24 @@ import { formatAmount, monoCell, numberCell } from './format';
  * "Interchangeable with Humira" makes the claim directional, so two such rows
  * assert nothing about each other.
  */
-const relationshipChip = (member: BiologicMember, reference: string | null) => {
-  const against = reference;
-
+const relationshipChip = (member: BiologicMember, family: BiologicFamily) => {
+  const against = family.referenceProduct;
   if (member.grade === 'reference') {
     return <Chip label="Reference product" size="small" variant="outlined" />;
   }
-  if (!reference || member.referenceProduct !== reference || !member.rule ||
-      member.grade === 'unverified') {
+  const rule = verifiedFollowRule(member);
+  if (!rule || !against || member.referenceProduct !== against) {
     return <Chip label="Reference unverified" size="small" variant="outlined" />;
   }
-  if (member.grade === 'A') {
-    return (
-      <Chip
-        label={`A3 · Interchangeable with ${against}`}
-        size="small"
-        color="success"
-        sx={{ fontWeight: 600 }}
-      />
-    );
+  const matched = family.members.some(ref => ref.grade === 'reference' && ref.licenseType === '351(a)'
+    && ref.tradeName === against && ref.blaNumber !== member.blaNumber && ref.productNumber
+    && samePresentation(ref, member));
+  if (!matched) {
+    return <Typography variant="body2">No matching reference presentation in this index.</Typography>;
   }
-  return (
-    <Chip
-      label={`B4 · Biosimilar to ${against}`}
-      size="small"
-      color="warning"
-      variant="outlined"
-    />
-  );
+  const relation = rule === 'A3' ? 'Interchangeable with' : 'Biosimilar to';
+  return <Chip label={`${rule} · ${relation} ${against}`} size="small"
+    variant="outlined" color={rule === 'A3' ? 'success' : 'warning'} />;
 };
 
 export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ family }) => (
@@ -88,15 +79,16 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
     </Box>
 
     <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-      Each FDA finding applies to the named reference product only. Review the
-      specific presentation with a pharmacist or prescriber.
+      Each FDA license finding applies to the named reference product only. A badge requires a
+      matching strength, dosage form, route and device in this index. Review the specific pair
+      with a pharmacist or prescriber.
     </Typography>
 
     {family.savings.map(saving => (
       <Typography key={saving.fromNdc} variant="body2" sx={{ mb: 1 }}>
         {saving.rule} · {saving.strength} · {saving.device} ·{' '}
-        <strong>{saving.fromName}</strong> ${formatAmount(saving.fromPrice)} →{' '}
-        <strong>{saving.toName}</strong> ${formatAmount(saving.toPrice)} per{' '}
+        <strong>{saving.fromName}</strong> ${formatAmount(saving.fromAcquisitionCost)} →{' '}
+        <strong>{saving.toName}</strong> ${formatAmount(saving.toAcquisitionCost)} per{' '}
         {saving.pricingUnit} — <strong>{saving.savingPercent.toFixed(1)}%</strong>{' '}
         lower published pharmacy acquisition cost per {saving.pricingUnit}.
       </Typography>
@@ -110,8 +102,8 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
             <TableCell>Presentation</TableCell>
             <TableCell>
               {family.referenceProduct
-                ? `Relationship to ${family.referenceProduct}`
-                : 'Relationship to the reference'}
+                ? `FDA license relationship to ${family.referenceProduct}`
+                : 'FDA license relationship to the reference'}
             </TableCell>
             <TableCell sx={numberCell}>NADAC $ / unit</TableCell>
             <TableCell>Unit</TableCell>
@@ -131,7 +123,7 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
                   {member.dosageForm} · {member.route} · {member.device}
                 </Typography>
               </TableCell>
-              <TableCell>{relationshipChip(member, family.referenceProduct)}</TableCell>
+              <TableCell>{relationshipChip(member, family)}</TableCell>
               <TableCell sx={numberCell}>{formatAmount(member.acquisitionCost)}</TableCell>
               <TableCell>{member.pricingUnit ?? '—'}</TableCell>
             </TableRow>
@@ -168,7 +160,7 @@ export const BiologicFamilyCard: React.FC<{ family: BiologicFamily }> = ({ famil
               {`purplebook.csv · ${productId(member)} · ${member.tradeName} · ${member.applicant} · ${member.licenseType}`}
               {member.ndc && ` · NDC ${member.ndc} · NADAC effective ${member.effectiveDate}`}
               {member.referenceProduct ? ` · ref ${member.referenceProduct}` : ''}
-              {member.rule ? ` · rule ${member.rule}` : ''}
+              {member.rule ? ` · license rule ${member.rule}` : ''}
             </Box>
           ))}
         </Box>

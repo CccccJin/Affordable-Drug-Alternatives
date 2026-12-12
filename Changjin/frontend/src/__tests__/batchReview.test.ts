@@ -23,6 +23,18 @@ it('accepts a single column of public identifiers and reports omitted rows witho
   const parsed = parseList(raw);
   expect(parsed).toEqual({ ids: [id, other], duplicates: [4], invalid: [5, 6] });
   expect(JSON.stringify(parsed)).not.toMatch(/Private text|extra/);
+  const output = review(parsed.ids, new Map(), snapshot, undefined, parsed);
+  expect(output.excludedCount).toBe(3);
+  expect(output.excludedRows).toEqual([
+    { line: 4, reason: 'Duplicate product ID' },
+    { line: 5, reason: 'Invalid product ID' },
+    { line: 6, reason: 'Invalid product ID' },
+  ]);
+  expect(JSON.stringify(output)).not.toMatch(/Private text|extra/);
+  const large = parseList(id + '\n' + 'skip\n'.repeat(2000));
+  const limited = review(large.ids, new Map(), snapshot, undefined, large);
+  expect(limited.excludedCount).toBe(2000);
+  expect(limited.excludedRows).toHaveLength(1000);
   expect(() => parseList(Array.from({ length: MAX_ITEMS + 1 }, (_, n) =>
     'NDA' + String(n).padStart(6, '0') + '/001').join('\n'))).toThrow(/200/);
 });

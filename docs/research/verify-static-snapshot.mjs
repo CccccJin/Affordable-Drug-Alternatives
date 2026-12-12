@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { switchPair } from '../../Changjin/frontend/src/components/substitutability/groups.ts'
+import { compareProducts, products } from '../../Changjin/frontend/src/components/alternatives/compareProducts.ts'
 import { loadSubstitutability, lookupGroups } from '../../Changjin/frontend/src/services/api/substitutabilityApi.ts'
 import { loadBiologics, lookupBiologics } from '../../Changjin/frontend/src/services/api/biologicsApi.ts'
 import { loadAtcClasses, lookupAtcClasses } from '../../Changjin/frontend/src/services/api/atcApi.ts'
@@ -81,6 +82,58 @@ console.log('Purple Book', {
   withAmounts: pb.families.filter(f => f.savings.length).length,
   pairs: pb.families.reduce((n, f) => n + f.savings.length, 0),
 })
+
+// Include pairs in separate TE subgroups that a group-only check would miss.
+const buckets = new Map()
+for (const p of products(ob.groups, []).values()) {
+  const key = JSON.stringify([p.ingredient, p.dosageForm, p.route, p.strength])
+  if (!buckets.has(key)) buckets.set(key, [])
+  buckets.get(key).push(p)
+}
+const pairs = { A1: 0, A2: 0, B3: 0, A3: 0, B4: 0, B5: 0, B6: 0, U3: 0 }
+const checkPair = (a, b, rule) => {
+  const comparison = compareProducts(a, b)
+  assert.equal(comparison.rule, rule, [a.applicationNumber, b.applicationNumber].join(' / '))
+  assert.ok((a.teCode ? ob : pb).meta.rules[rule].meaning)
+  pairs[rule]++
+  if (['B3', 'B5', 'B6', 'U3'].includes(rule) || !a.acquisitionCost || !b.acquisitionCost
+      || !a.pricingUnit || a.pricingUnit !== b.pricingUnit || a.ndc === b.ndc) {
+    assert.equal(comparison.changePercent, null)
+  } else {
+    assert.ok(Number.isFinite(comparison.changePercent))
+    assert.ok(Math.abs((b.acquisitionCost / a.acquisitionCost - 1) * 100 - comparison.changePercent) < 1e-7)
+  }
+  return comparison
+}
+for (const rows of buckets.values()) {
+  for (const [i, a] of rows.entries()) for (const b of rows.slice(i + 1)) {
+    if (a.applicationNumber === b.applicationNumber) continue
+    const shared = codes(a).filter(c => codes(b).includes(c))
+    checkPair(a, b, shared.some(c => c.startsWith('AB')) ? 'A1' : shared.includes('AA') ? 'A2' : 'B3')
+  }
+}
+for (const f of pb.families) {
+  const rows = [...products([], [f]).values()]
+  for (const [i, a] of rows.entries()) for (const b of rows.slice(i + 1)) {
+    if (a.applicationNumber === b.applicationNumber) continue
+    const [ref, follow] = a.licenseType === '351(a)' ? [a, b] : [b, a]
+    if (ref.licenseType !== '351(a)') {
+      if (a.rule && b.rule && a.referenceProduct === b.referenceProduct) checkPair(a, b, 'B5')
+      else assert.equal(compareProducts(a, b).rule, null)
+      continue
+    }
+    if (follow.licenseType === '351(a)') {
+      checkPair(a, b, 'B6')
+      continue
+    }
+    assert.ok(follow.rule)
+    assert.equal(ref.tradeName, follow.referenceProduct)
+    const matches = ['strength', 'dosageForm', 'route', 'device'].every(k => ref[k] && ref[k] === follow[k])
+    const licenseRule = follow.licenseType === '351(k) Interchangeable' ? 'A3' : 'B4'
+    assert.equal(checkPair(ref, follow, matches ? licenseRule : 'U3').licenseRule, licenseRule)
+  }
+}
+console.log('Distinct application pairs by rule', pairs)
 
 const ingredients = new Set(ob.groups.map(g => g.ingredient))
 const reachable = new Set([...ingredients].flatMap(n => lookupAtcClasses(atc, n).map(c => c.code)))

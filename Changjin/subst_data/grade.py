@@ -217,10 +217,16 @@ RULE_CATALOGUE = _catalogue(
          "here.",
          "Neither the FDA listings nor the WHO classification describes this "
          "concept, so there is nothing to compare the other side against."),
+    Rule("U3", "U",
+         "Purple Book license relationship only, presentation match unverified",
+         "Check the marketed strength, dosage form, route and device for both "
+         "products with a pharmacist or prescriber.",
+         "The selected presentations differ or are incomplete. The license "
+         "finding alone cannot establish a match for this pair."),
 )
 
 _UNIT_TO_MG = {"MG": 1.0, "G": 1000.0, "GM": 1000.0, "MCG": 0.001, "UG": 0.001, "NG": 1e-6}
-_STRENGTH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(MG|MCG|UG|NG|GM|G|%|UNIT|UNITS|IU|MEQ|ML)\b")
+_STRENGTH_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*(MG|MCG|UG|NG|GM|G|%|UNIT|UNITS|IU|MEQ|ML)\b")
 
 
 @dataclass
@@ -285,7 +291,8 @@ def parse_strength(text: str | None) -> frozenset:
     if not text:
         return frozenset()
     out = set()
-    for amount, unit in _STRENGTH_RE.findall(text.upper()):
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.upper())
+    for amount, unit in _STRENGTH_RE.findall(text):
         value, unit = float(amount), unit.upper()
         if unit in _UNIT_TO_MG:
             out.add((round(value * _UNIT_TO_MG[unit], 9), "MG"))
@@ -294,6 +301,55 @@ def parse_strength(text: str | None) -> frozenset:
         else:
             out.add((round(value, 9), "UNITS" if unit in ("UNIT", "UNITS", "IU") else unit))
     return frozenset(out)
+
+
+_CONCENTRATION = re.compile(r"/\s*(?:\d*\.?\d+\s*)?(?:ML|G|GM)\b", re.I)
+
+
+def matches_single_strength(strength: str, component: str) -> bool:
+    """An SCDC mass alone cannot identify a concentration with the same numerator."""
+    strength = (strength or "").split("**")[0]
+    if _CONCENTRATION.search(strength) or _CONCENTRATION.search(component):
+        from dose_form import normalize_strength
+        ob = normalize_strength(re.sub(r"(?<=MG) (?:BASE|IRON|ACID)(?=/)", "", strength, flags=re.I)).components
+        rx = normalize_strength(component).components
+        return (len(ob) == len(rx) == 1 and bool(rx[0].concentration)
+                and rx[0].concentration == ob[0].concentration
+                and (not rx[0].total or rx[0].total == ob[0].total))
+    return bool(parse_strength(strength) & parse_strength(component))
+
+
+def matches_combination(ingredient: str, strength: str, components: tuple[str, ...]) -> bool:
+    """Match simple multi-ingredient doses by name, preserving multiplicity.
+
+    Orange Book names and strengths are parallel lists. SCDC order can differ.
+    A concentration, interval, or ambiguous assignment is outside this check.
+    """
+    ingredients = [n.strip().upper() for n in ingredient.split(";")]
+    amounts = [s.strip().upper() for s in strength.split("**")[0].split(";")]
+    if len(ingredients) != len(amounts) or len(components) != len(amounts) or len(amounts) < 2:
+        return False
+    rx = {}
+    for text in components:
+        text = text.strip().upper()
+        match = _STRENGTH_RE.search(text)
+        if not match or match.end() != len(text) or "/" in text:
+            return False
+        name = text[:match.start()].strip()
+        if not name or name in rx:
+            return False
+        rx[name] = parse_strength(match[0])
+    for name, amount in zip(ingredients, amounts):
+        if not _STRENGTH_RE.fullmatch(amount.removeprefix("EQ ").removesuffix(" BASE")):
+            return False
+        if name not in rx and amount.startswith("EQ ") and amount.endswith(" BASE"):
+            # Only an explicit base-equivalent strength can match the base
+            # name in RxNorm. Never drop an arbitrary trailing name token.
+            name = re.sub(r" (?:BESYLATE|CALCIUM|HYDROCHLORIDE|PHOSPHATE|SODIUM)$", "", name)
+        expected = parse_strength(amount)
+        if not expected or rx.pop(name, None) != expected:
+            return False
+    return not rx
 
 
 #: Orange Book writes "CAPSULE, DELAYED REL PELLETS"; RxNorm writes "Delayed
@@ -368,7 +424,7 @@ def dose_form_compatible(rxnorm_forms, ob_dosage_form: str | None) -> bool:
 
 
 def _fill_volume(name: str | None) -> float | None:
-    volume = re.match(r"^\s*(\d+(?:\.\d+)?)\s*ML\b", name or "", re.I)
+    volume = re.match(r"^\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", name or "", re.I)
     return float(volume[1]) if volume else None
 
 
@@ -390,7 +446,7 @@ def matches_fill_volume(rx_name: str | None, ob_strength: str | None) -> bool:
     if a[0].concentration != b[0].concentration:
         return False
     # A plain "/ML" is a pricing basis and states no fill volume.
-    fills = {float(value) for value in re.findall(r"/\s*(\d+(?:\.\d+)?)\s*ML\b", strength, re.I)}
+    fills = {float(value) for value in re.findall(r"/\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", strength, re.I)}
     return fills == {volume} if fills else b[0].total is None
 
 
@@ -492,6 +548,41 @@ def biologic_relationship(ra, rb) -> tuple[str, str] | None:
         return _rel("B6")
 
     return None
+
+
+def _matches_pb_concept(side: Side, row) -> bool:
+    """SPL-level links can reach several devices, concentrations and fills."""
+    from dose_form import normalize_strength
+
+    if row["marketing_status"] != "Rx" or len(side.concept.strengths) != 1:
+        return False
+    text = " ".join([side.concept.name or "", *side.concept.dose_forms]).upper()
+    device = (row["presentation"] or "").upper()
+    for pattern, choices in (
+        (r"\b(?:AUTO[- ]?INJECTOR|PEN)\b", {"AUTOINJECTOR", "PEN"}),
+        (r"\bSYRINGE\b", {"PRE-FILLED SYRINGE"}),
+        (r"\bVIAL\b", {"SINGLE-DOSE VIAL", "MULTI-DOSE VIAL"}),
+    ):
+        if re.search(pattern, text) and device not in choices:
+            return False
+
+    def clean(value):
+        return re.sub(r"\bUNT\b", "UNITS", value or "", flags=re.I)
+
+    strength = clean(row["strength"])
+    rx = normalize_strength(clean(side.concept.strengths[0])).components
+    pb = normalize_strength(strength).components
+    if len(rx) != 1 or len(pb) != 1:
+        return False
+    if rx[0].concentration:
+        if rx[0].concentration != pb[0].concentration:
+            return False
+        volume = _fill_volume(side.concept.name)
+        if volume is None:
+            return True
+        fills = re.findall(r"/\s*(\d+(?:\.\d+)?|\.\d+)\s*ML\b", strength, re.I)
+        return {float(x) for x in fills} == {volume}
+    return bool(rx[0].total and rx[0].total == pb[0].total and not pb[0].concentration)
 
 
 class Adjudicator:
@@ -603,11 +694,18 @@ class Adjudicator:
             f"SELECT * FROM pb_product WHERE appl_no IN ({ph})", tuple(appl_nos)
         ).fetchall()
 
-        # Narrow Orange Book rows to those matching this concept's strength.
-        if side.strengths and side.ob_rows:
-            side.ob_rows = [r for r in side.ob_rows
-                            if parse_strength(r["strength"]) & side.strengths
-                            and matches_fill_volume(side.concept.name, r["strength"])]
+        # SPL annotations can link every presentation to the same product
+        # code. One common mass never pins a whole combination.
+        def compatible(row):
+            if not side.concept.strengths or not row["ingredient"] or not row["strength"]:
+                return False
+            if (";" in row["ingredient"] or ";" in row["strength"]
+                    or len(side.concept.strengths) > 1):
+                return matches_combination(row["ingredient"], row["strength"], side.concept.strengths)
+            return (matches_single_strength(row["strength"], side.concept.strengths[0])
+                    and matches_fill_volume(side.concept.name, row["strength"]))
+
+        side.ob_rows = [r for r in side.ob_rows if compatible(r)]
 
         # ... and to those whose dosage form RxNorm agrees with. An RXCUI's NDC
         # set can span several applications, and for lansoprazole 30 MG those
@@ -900,17 +998,31 @@ class Adjudicator:
                 caveats=[f"RXCUI {other.rxcui} has no Purple Book licence; "
                          "no FDA equivalence determination is possible."])
 
-        best = None
+        best = gap = None
         for ra in a.pb_rows:
             for rb in b.pb_rows:
                 if ra["appl_no"] == rb["appl_no"]:
                     continue
                 cand = self._pb_pair(ra, rb)
+                if cand and cand[1] in {"A3", "B4"}:
+                    fields = ("strength", "dosage_form", "route", "presentation")
+                    if (not all((ra[k] or "").strip() and ra[k] == rb[k] for k in fields)
+                            or not _matches_pb_concept(a, ra) or not _matches_pb_concept(b, rb)):
+                        gap = gap or cand
+                        continue
                 if cand and (best is None or cand[0] < best[0]):
                     best = cand
+        if best is None and gap:
+            _, license_rule, _, evidence, _, _, details = gap
+            return verdict("U3", extra=evidence, details={**details, "license_rule": license_rule},
+                           caveats=[f"{license_rule} applies to the named reference at license level only."])
         if best is None:
             return None
         _, rule, fmt, evidence, caveats, confidence, details = best
+        if rule in {"A3", "B4"}:
+            details["license_rule"] = rule
+            caveats = ["The license finding refers to the named reference product. Check the exact "
+                       "presentation and device with a pharmacist or prescriber."]
         return verdict(rule, extra=evidence, caveats=caveats, fmt=fmt,
                        confidence=confidence, details=details)
 
@@ -939,9 +1051,14 @@ class Adjudicator:
         ]
         for row in (ra, rb):
             base.append(ev(row, "Proprietary Name", row["proprietary_name"]))
+            for key, fieldname in (("strength", "Strength"), ("dosage_form", "Dosage Form"),
+                                   ("route", "Route"), ("presentation", "Presentation"),
+                                   ("marketing_status", "Marketing Status")):
+                base.append(ev(row, fieldname, row[key] or "(not stated)"))
             if row["ref_proprietary_name"]:
                 base.append(ev(row, "Ref. Product Proprietary Name", row["ref_proprietary_name"]))
         details = {
+            "a_product_no": ra["product_no"], "b_product_no": rb["product_no"],
             "a_bla": ra["bla_no"], "a_license_type": ra["license_type"],
             "a_ref_product": ra["ref_proprietary_name"],
             "b_bla": rb["bla_no"], "b_license_type": rb["license_type"],

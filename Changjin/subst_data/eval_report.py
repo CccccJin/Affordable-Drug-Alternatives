@@ -164,18 +164,22 @@ def render(res: dict) -> str:
     w(f"Grade distribution on positives: "
       + ", ".join(f"`{g}` {n}" for g, n in p["grade_breakdown"].items()))
     w("")
-    w("Precision is computed against **one stratum at a time**, holding the same "
-      "positive set:")
+    w("Precision uses the same positive set against one negative stratum at a time. "
+      "Unresolved positives remain misses. Specificity uses only assessed negatives, "
+      "with unresolved cases reported separately.")
     w("")
-    w("| Negative stratum | Definition | n | False positives | Specificity | Precision | Recall | F1 |")
-    w("|---|---|---:|---:|---:|---:|---:|---:|")
+    w("| Negative stratum | Definition | n | Unresolved | False positives | Specificity | Precision | Recall | F1 |")
+    w("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for key in ("hard_negative", "medium_negative", "easy_negative"):
         s = l2["by_stratum"].get(key)
         if not s:
             continue
         label, desc = STRATUM_LABEL[key]
-        w(f"| **{label}** | {desc} | {s['n_negatives']} | {s['false_positives']} | "
-          f"{pct(s['specificity'])} | {num(s['precision'])} | {num(s['recall'])} | "
+        unresolved = s["grade_breakdown"].get("U", 0)
+        assessed = s["n_negatives"] - unresolved
+        specificity = 1 - s["false_positives"] / assessed if assessed else None
+        w(f"| **{label}** | {desc} | {s['n_negatives']} | {unresolved} | {s['false_positives']} | "
+          f"{pct(specificity)} | {num(s['precision'])} | {num(s['recall'])} | "
           f"{num(s['f1'])} |")
     w("")
     for key in ("hard_negative", "medium_negative", "easy_negative"):

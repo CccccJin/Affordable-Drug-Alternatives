@@ -10,6 +10,7 @@ jest.unstable_mockModule('../hooks/useSubstitutabilitySummaries', () => ({ useSu
 jest.unstable_mockModule('../hooks/useCorpusProgress', () => ({ useCorpusProgress: () => null }));
 jest.unstable_mockModule('../components/export/ExportDialog', () => ({ ExportDialog: () => null }));
 global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+afterEach(() => { jest.restoreAllMocks(); });
 const { ResultsList } = await import('../components/results/ResultsList');
 const { PropertyDistributionChart } = await import('../components/charts/PropertyDistributionChart');
 
@@ -31,8 +32,11 @@ it('renders only the requested page and clamps pages after filtering', () => {
 });
 
 it('switches the plotted property and exposes exact counts and missing values', async () => {
+  // jsdom has no layout. Supply a measured plot area so Recharts draws the actual SVG.
+  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 300));
   const user = userEvent.setup();
   render(<PropertyDistributionChart compounds={compounds} />);
+  expect(screen.getByRole('img').querySelector('svg')).not.toBeNull();
   await user.click(screen.getByText('View chart data'));
   const similarity = screen.getByRole('table', { name: 'Similarity to query distribution data' });
   expect(within(similarity).getByText('44')).toBeInTheDocument();

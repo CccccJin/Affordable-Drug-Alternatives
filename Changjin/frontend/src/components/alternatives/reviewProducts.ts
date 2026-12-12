@@ -24,7 +24,7 @@ export function parseList(text: string) {
 export const labels = {
   tradeName: 'Product', applicant: 'Applicant', ingredient: 'Ingredient', strength: 'Strength',
   dosageForm: 'Dosage form', route: 'Route', device: 'Presentation', teCode: 'TE code',
-  licenseType: 'License', referenceProduct: 'Named reference', rule: 'Rule against reference',
+  licenseType: 'License', referenceProduct: 'Named reference', rule: 'License rule against named reference',
   ndc: 'NDC', acquisitionCost: 'Pharmacy acquisition cost (USD)', pricingUnit: 'Pricing unit',
   effectiveDate: 'Effective date',
 };
@@ -80,7 +80,15 @@ export function readPrevious(text: string): Previous {
   return { snapshot: input.snapshot, products };
 }
 
-export function review(ids: string[], index: Map<string, Product>, snapshot: string, prior?: Previous) {
+export function review(ids: string[], index: Map<string, Product>, snapshot: string, prior?: Previous,
+    omitted: Pick<ReturnType<typeof parseList>, 'invalid' | 'duplicates'> = { invalid: [], duplicates: [] }) {
+  // Keep downloads small enough to import again, even for files full of invalid rows.
+  const excludedCount = omitted.invalid.length + omitted.duplicates.length;
+  const limit = 1000;
+  const excludedRows = [
+    ...omitted.invalid.slice(0, limit).map(line => ({ line, reason: 'Invalid product ID' })),
+    ...omitted.duplicates.slice(0, limit).map(line => ({ line, reason: 'Duplicate product ID' })),
+  ].sort((a, b) => a.line - b.line).slice(0, limit);
   const records = ids.map(id => {
     const product = index.get(id);
     const current = product ? evidence(product) : null;
@@ -96,7 +104,7 @@ export function review(ids: string[], index: Map<string, Product>, snapshot: str
     return { id, status, changed, previous, current };
   });
   return {
-    schema: SCHEMA, snapshot, previousSnapshot: prior?.snapshot, records,
+    schema: SCHEMA, snapshot, previousSnapshot: prior?.snapshot, records, excludedCount, excludedRows,
     scope: 'Index membership only. An absent record does not establish withdrawal. Previous values come from a user-selected file.',
     disclaimer: nadac.disclaimer,
   };

@@ -49,6 +49,46 @@ IDACIO = product("ADALIMUMAB-AACF", ref="ADALIMUMAB", biosimilar=True,
 LIPITOR = product("ATORVASTATIN", name="Lipitor")
 
 
+def test_adjudicator_keeps_the_license_but_requires_matching_presentations(tmp_path):
+    import sqlite3
+    from subst_data import build_db
+    from subst_data.grade import Adjudicator
+    from subst_data.rxnav import Concept
+
+    class Rx:
+        def concept(self, cui):
+            fill = "0.4" if cui in ("3", "6") else "0.8"
+            amount = "100" if cui == "5" else "50"
+            form = "Auto-Injector" if cui == "10" else "Injection"
+            return Concept(cui, tty="SCD", ndc9=(cui,), name=f"{fill} ML X {amount} MG/ML {form}",
+                           strengths=(f"X {amount} MG/ML",), dose_forms=(form,))
+
+    db = tmp_path / "pb.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA)
+        for n in range(1, 11):
+            props = HUMIRA if n == 1 else IDACIO if n == 3 else SIMLANDI
+            app = f"BLA{n:06}"
+            device = {4: "Autoinjector", 9: ""}.get(n, "Pre-Filled Syringe")
+            conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES (?,?)", (str(n), app))
+            row = dict(props, bla_no=app[3:], appl_no=app, product_no="001",
+                       proper_name=props["proper_name_key"], ref_proper_name=props["ref_proper_name_key"],
+                       strength={3: "20MG/0.4ML", 8: ""}.get(n, "40MG/0.8ML"),
+                       marketing_status="Disc" if n == 7 else "Rx", presentation=device,
+                       route="SUBCUTANEOUS", dosage_form="INJECTION")
+            conn.execute(f"INSERT INTO pb_product ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
+                         tuple(row.values()))
+
+    adj = Adjudicator(db, backend=Rx())
+    assert adj.judge("1", "2").rule_id == "A3"
+    for n in range(3, 11):
+        for left, right in (("1", str(n)), (str(n), "1")):
+            verdict = adj.judge(left, right)
+            assert verdict.rule_id == "U3", (n, verdict.explain())
+            assert verdict.details["license_rule"] == ("B4" if n == 3 else "A3")
+            assert {"Strength", "Presentation", "Marketing Status"} <= {e.field for e in verdict.evidence}
+
+
 class TestBiologicRelationship:
     def test_interchangeable_followon_against_its_reference_is_A3(self):
         assert biologic_relationship(HUMIRA, SIMLANDI) == ("A", "A3")
@@ -129,6 +169,8 @@ def test_the_exported_payload_records_where_B5_applies():
         pytest.skip("run `python price_compare.py export-biologics`")
 
     payload = json.loads(path.read_text(encoding="utf-8"))
+    from subst_data.grade import catalogue_payload
+    assert payload["meta"]["rules"] == catalogue_payload(["A3", "B4", "B5", "B6", "U3"])
     for group in payload["groups"]:
         followons = {m["b"] for m in group["mem"] if m["lt"].startswith("351(k)")}
         assert group["b5"] == (len(followons) > 1), (

@@ -221,6 +221,20 @@ describe('switchPair', () => {
 });
 
 describe('specific product lookup', () => {
+  it('preserves a leading decimal, microgram symbols and the FDA gram spelling', async () => {
+    const source = await loadSubstitutability();
+    const data = { ...source, nameIndex: { EXAMPLE: [0, 1, 2] },
+      groups: ['0.5MG', '5MG', '1GM'].map(strength => ({ ...source.groups[0], strength })) };
+    for (const value of ['.5mg', '500 µg', '500 μg', '500ug', '0.0005 g']) {
+      expect(lookupGroups(data, 'example ' + value).map(g => g.strength)).toEqual(['0.5MG']);
+    }
+    expect(lookupGroups(data, 'example 1 g').map(g => g.strength)).toEqual(['1GM']);
+    expect(lookupGroups(data, 'example 1000mg').map(g => g.strength)).toEqual(['1GM']);
+    for (const value of ['5..0mg', '0.5mg/ml', '-5mg', '0,5mg', '5mg XR', '0.5mg;5mg']) {
+      expect(lookupGroups(data, 'example ' + value)).toEqual([]);
+    }
+  });
+
   it('narrows only plain masses and never guesses a strength or release form', async () => {
     const data = await loadSubstitutability();
     expect(lookupGroups(data, ' Lipitor  40 mg ').map(g => g.strength)).toEqual(['EQ 40MG BASE']);

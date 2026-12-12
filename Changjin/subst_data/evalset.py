@@ -80,7 +80,7 @@ class Builder:
         self.rng = random.Random(seed)
         self.seed = seed
         self._rx_cache: dict[tuple, list[str]] = {}
-        self._strength_cache: dict[str, frozenset | None] = {}
+        self._components_cache: dict[str, tuple[str, ...]] = {}
         self._df_cache: dict[str, tuple] = {}
         from . import rxnav
         self.backend = rxnav.get_backend()
@@ -88,7 +88,7 @@ class Builder:
 
     # -- helpers -----------------------------------------------------------
     def rxcuis(self, appl_no: str, strength_key: str,
-               dosage_form: str | None = None) -> list[str]:
+               dosage_form: str | None = None, *, ingredient: str = "") -> list[str]:
         """RXCUIs for one application whose own strength matches ``strength_key``.
 
         Two filters, and both are needed. The NDC listing is a cheap prefilter,
@@ -99,10 +99,10 @@ class Builder:
         actually is, so it confirms every candidate. This is the same rule the
         adjudicator uses to pin strength.
         """
-        key = (appl_no, strength_key, dosage_form)
+        key = (appl_no, strength_key, dosage_form, ingredient)
         if key in self._rx_cache:
             return self._rx_cache[key]
-        from .grade import matches_fill_volume, parse_strength
+        from .grade import matches_combination, matches_fill_volume, matches_single_strength, parse_strength
         want = parse_strength(strength_key)
         rows = self.conn.execute(
             "SELECT DISTINCT m.rxcui, p.active_ingredients FROM map_rxcui_appl m "
@@ -123,10 +123,13 @@ class Builder:
         # dropped from the evaluation set instead.
         confirmed = []
         for rxcui in sorted(set(exact)):
-            got = self._rxnorm_strength(rxcui)
-            if got is None:            # RxNorm silent: cannot confirm, so exclude
+            components = self._rxnorm_components(rxcui)
+            if not components:
                 continue
-            if not (want and got and (got & want)):
+            if len(components) > 1 or ";" in strength_key or ";" in ingredient:
+                if not matches_combination(ingredient, strength_key, components):
+                    continue
+            elif not matches_single_strength(strength_key, components[0]):
                 continue
             if "/" in strength_key:
                 payload = self.backend._get(f"rxcui/{rxcui}/properties.json")
@@ -157,20 +160,28 @@ class Builder:
 
     def _rxnorm_strength(self, rxcui: str):
         """Parsed strength from RxNorm's SCDC, or None when RxNorm is silent."""
-        if rxcui in self._strength_cache:
-            return self._strength_cache[rxcui]
         from .grade import parse_strength
+        names = self._rxnorm_components(rxcui)
+        return frozenset().union(*(parse_strength(n) for n in names)) if names else None
+
+    def _rxnorm_components(self, rxcui: str) -> tuple[str, ...]:
+        if rxcui in self._components_cache:
+            return self._components_cache[rxcui]
         # Only the SCDC relation is needed here. Going through concept() would
         # additionally fetch NDCs and ATC codes for every candidate, which is
         # several times the network cost for information this check ignores.
         payload = self.backend._get(f"rxcui/{rxcui}/related.json", tty="SCDC")
-        names = [c["name"]
-                 for g in ((payload.get("relatedGroup") or {}).get("conceptGroup") or [])
-                 if g.get("tty") == "SCDC"
-                 for c in (g.get("conceptProperties") or [])]
-        out = frozenset().union(*(parse_strength(n) for n in names)) if names else None
-        self._strength_cache[rxcui] = out
-        return out
+        names = tuple(c["name"]
+                      for g in ((payload.get("relatedGroup") or {}).get("conceptGroup") or [])
+                      if g.get("tty") == "SCDC"
+                      for c in (g.get("conceptProperties") or []))
+        self._components_cache[rxcui] = names
+        return names
+
+    def _product_rxcuis(self, row) -> list[str]:
+        # Normalised keys can drop delimiters between individual doses.
+        return self.rxcuis(row["appl_no"], row["strength"], row["dosage_form"],
+                           ingredient=row["ingredient"])
 
     def products(self, where: str, args=()) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -213,8 +224,8 @@ class Builder:
                     if not (equivalent_codes(b["te_code"], ab_only=True)
                             & equivalent_codes(gen["te_code"], ab_only=True)):
                         continue
-                    ra = self.rxcuis(b["appl_no"], b["strength_key"], b["dosage_form"])
-                    rb = self.rxcuis(gen["appl_no"], gen["strength_key"], gen["dosage_form"])
+                    ra = self._product_rxcuis(b)
+                    rb = self._product_rxcuis(gen)
                     if not ra or not rb:
                         self.attrition["pairs_dropped_no_strength_matched_rxcui"] = \
                             self.attrition.get("pairs_dropped_no_strength_matched_rxcui", 0) + 1
@@ -249,7 +260,7 @@ class Builder:
 
     def _pick(self, rows):
         r = self.rng.choice(rows)
-        rx = self.rxcuis(r["appl_no"], r["strength_key"], r["dosage_form"])
+        rx = self._product_rxcuis(r)
         return (r, rx[0]) if rx else (None, None)
 
     def hard_negatives(self, atc: dict, target: int) -> list[Pair]:

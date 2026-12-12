@@ -217,9 +217,9 @@ export interface BiologicSaving {
   rule?: string;
   pricingUnit: string;
   fromName: string;
-  fromPrice: number;
+  fromAcquisitionCost: number;
   toName: string;
-  toPrice: number;
+  toAcquisitionCost: number;
   /** Grade of the follow-on being switched to: A substitutable, B not. */
   grade: 'A' | 'B';
   savingPercent: number;

@@ -18,7 +18,7 @@ interface Props {
 
 const fields: [string, (p: Product) => string | null | undefined, boolean?][] = [
   ['Product', p => p.tradeName],
-  ['Application / product', productId],
+  ['FDA ID', productId],
   ['Applicant', p => p.applicant],
   ['Ingredient', p => p.ingredient, true],
   ['Strength', p => p.strength, true],
@@ -36,7 +36,9 @@ const fields: [string, (p: Product) => string | null | undefined, boolean?][] = 
 
 const ComparisonTable = ({ a, b }: { a: Product; b: Product }) => (
   <TableContainer>
-    <Table size="small" aria-label="Selected products" sx={{ tableLayout: 'fixed', overflowWrap: 'anywhere' }}>
+    <Table size="small" aria-label="Selected products" sx={{ tableLayout: 'fixed', overflowWrap: 'anywhere',
+      '& th, & td': { px: { xs: 0.625, sm: 2 }, fontSize: { xs: '0.8125rem', sm: '0.875rem' } },
+    }}>
       <TableHead><TableRow>
         <TableCell>Field</TableCell><TableCell>First</TableCell><TableCell>Second</TableCell>
       </TableRow></TableHead>
@@ -89,6 +91,7 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   const result = a && b && compareProducts(a, b);
   const change = result?.changePercent;
   const meta = a && 'teCode' in a ? orange?.meta : purple?.meta;
+  const ruleMeaning = result?.rule ? meta?.rules?.[result.rule]?.meaning ?? null : null;
   const select = (left: string, right = '') => {
     const next = new URLSearchParams({ drug: params.get('drug') ?? '' });
     if (left && snapshot) {
@@ -102,7 +105,7 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
   const save = () => {
     if (!result || !a || !b || !meta) return;
     const evidence = {
-      snapshot, sources: meta.sources, first: a, second: b, result,
+      snapshot, sources: meta.sources, first: a, second: b, result, ruleMeaning,
       description: 'changePercent is the percentage change in pharmacy acquisition cost from first to second. Null means no verified comparison.',
       disclaimer: nadac.disclaimer,
       links: {
@@ -133,7 +136,8 @@ export const ProductComparison = ({ groups, families, orange, purple }: Props) =
         </Stack>
         {a && b && result && <>
           <Alert severity="info">
-            <strong>{result.rule ?? 'Undetermined'}</strong> · {result.reason}
+            <strong>{result.rule === 'U3' ? 'U3 · Undetermined' : result.rule ?? 'Undetermined'}</strong> · {result.reason}
+            {ruleMeaning && <Typography variant="body2">{ruleMeaning}</Typography>}
             <Typography variant="body2">
               {change == null ? 'No verified acquisition cost comparison for this pair.'
                 : change === 0 ? 'The two surveyed acquisition costs are equal.'

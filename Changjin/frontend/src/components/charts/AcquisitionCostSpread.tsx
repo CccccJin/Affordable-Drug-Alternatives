@@ -4,11 +4,11 @@ import type { SpreadRow } from './spreadData';
 import { SPARSE_BELOW, formatUnitAmount, stackOffsets } from './spreadData';
 
 /**
- * Every surveyed price in an FDA equivalence group, on one shared log axis.
+ * Every surveyed acquisition cost in an FDA equivalence group, on one shared log axis.
  *
  * Encodings, and why each channel was chosen:
  *
- * - **Position** carries price, on log₁₀, because the range runs from $0.01 to
+ * - **Position** carries acquisition cost, on log₁₀, because the range runs from $0.01 to
  *   four figures and a linear axis would collapse every generic onto the origin.
  * - **Shape** separates the brand from its equivalents — a diamond against
  *   circles. Shape rather than colour alone, so the distinction survives
@@ -77,8 +77,8 @@ const Plot: React.FC<{ row: SpreadRow; width: number; height: number; r: number 
   const y = height / 2;
   const s = r + 2.2;
   const bx = row.brandAcquisitionCost == null ? null : at(row.brandAcquisitionCost, width);
-  // Products at the same surveyed price stack instead of hiding one another.
-  const xs = row.prices.map(p => at(p, width));
+  // Products at the same surveyed acquisition cost stack instead of hiding one another.
+  const xs = row.acquisitionCosts.map(p => at(p, width));
   const dy = stackOffsets(xs, r * 2 + 1, height / 2 - r - 1);
   return (
     <svg
@@ -88,7 +88,7 @@ const Plot: React.FC<{ row: SpreadRow; width: number; height: number; r: number 
       preserveAspectRatio="none"
       role="img"
       aria-label={
-        `${row.ingredient}, ${row.strength}: ${row.n} surveyed products from ` +
+        `${row.ingredient}, ${row.strength}, ${row.rule} ${row.code}, ${row.n} surveyed products from ` +
         `${formatUnitAmount(row.lowest)} to ${formatUnitAmount(row.highest)} per ${row.unit}` +
         (row.sparse ? `, a small sample` : '')
       }
@@ -134,7 +134,7 @@ const useWidth = (): [React.RefObject<HTMLDivElement | null>, number] => {
   return [ref, width];
 };
 
-export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = ({
+export const AcquisitionCostSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = ({
   rows, nadacWeek,
 }) => {
   const theme = useTheme();
@@ -148,7 +148,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
   return (
     <Box sx={{ mt: 4 }}>
       <Typography variant="h6" component="h3" gutterBottom>
-        NADAC cost spread inside each equivalence group
+        Pharmacy acquisition costs inside each equivalence group
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5, maxWidth: '68ch' }}>
         Each row shows the lowest verified NADAC per product for one full TE code, strength, form, route and pricing unit. The horizontal scale is logarithmic.
@@ -172,7 +172,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
           </Typography>
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-          {specimen.strength}, {specimen.dosageForm.toLowerCase()}, {specimen.route} · {specimen.code} · {specimen.n} products
+          {specimen.strength}, {specimen.dosageForm.toLowerCase()}, {specimen.route} · {specimen.rule} · {specimen.code} · {specimen.n} products
           surveyed{specimen.sparse ? ', a small sample' : ''}
         </Typography>
 
@@ -195,7 +195,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
                 <Box component="strong">{formatUnitAmount(specimen.highest)}</Box>. No priced product
                 in this row is classified as a brand in the NADAC extract.</>}
           {specimen.sparse
-            ? ` Only ${specimen.n} products carry a surveyed price, so read this as an indication rather than a rate.`
+            ? ` Only ${specimen.n} products have a verified pharmacy acquisition cost in this group.`
             : ''}
         </Typography>
       </Box>
@@ -216,7 +216,7 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
                   {row.ingredient.toLowerCase()}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {row.strength} · {row.dosageForm.toLowerCase()} · {row.route} · {row.code} · per {row.unit} · n={row.n}{row.sparse ? ', sparse' : ''}
+                  {row.strength} · {row.dosageForm.toLowerCase()} · {row.route} · {row.rule} · {row.code} · per {row.unit} · n={row.n}{row.sparse ? ', sparse' : ''}
                 </Typography>
               </Box>
               <Plot row={row} width={width} height={40} r={2.6} />
@@ -260,10 +260,10 @@ export const PriceSpread: React.FC<{ rows: SpreadRow[]; nadacWeek: string }> = (
 
       <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block', maxWidth: '78ch' }}>
         {rows.length} group{rows.length === 1 ? '' : 's'} among these results carry two or
-        more surveyed prices in one unit
+        more surveyed pharmacy acquisition costs in the same pricing unit
         {sparseCount > 0 && `, of which ${sparseCount} rest${sparseCount === 1 ? 's' : ''} on fewer than ${SPARSE_BELOW} products`}.
-        Prices are CMS NADAC pharmacy acquisition costs{nadacWeek ? ` from the survey covering ${nadacWeek}` : ''},
-        not copays and not cash prices. US products only.
+        CMS NADAC{nadacWeek ? ` for ${nadacWeek}` : ''} covers US pharmacy acquisition costs.
+        Patient out-of-pocket amounts can differ.
       </Typography>
     </Box>
   );

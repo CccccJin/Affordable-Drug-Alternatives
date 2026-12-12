@@ -10,7 +10,7 @@ import { biologicsQueryKey } from '../../hooks/useAlternatives';
 import { loadSubstitutability } from '../../services/api/substitutabilityApi';
 import { spreadRowsFor } from './spreadData';
 import { useDescriptors } from '../../hooks/useDescriptors';
-import { PriceSpread } from './PriceSpread';
+import { AcquisitionCostSpread } from './AcquisitionCostSpread';
 import { withLoadedDescriptors } from '../../services/api/staticSearchApi';
 import type { Compound } from '../../types/api';
 
@@ -131,7 +131,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         Each cost distribution describes a single FDA group independently of your search molecule.
       </Typography>
 
-      <PriceSpread
+      <AcquisitionCostSpread
         rows={spreadRows}
         nadacWeek={substitutabilityData?.meta.nadacWeek ?? ''}
       />

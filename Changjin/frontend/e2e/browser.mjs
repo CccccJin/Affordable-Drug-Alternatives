@@ -79,6 +79,34 @@ test('search uses one corpus scan, history reuses it, reload and filters have di
   assert.doesNotMatch(await body(), /\bCHEMBL25\b/);
 });
 
+test('mobile filters, distribution data and keyboard cluster selection work in both themes', async () => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await go('/results?query=Aspirin&type=name');
+  await visible('CHEMBL25');
+  await byRole('textbox', /Filter these results/).fill('no-matching-compound');
+  await byRole('button', 'Clear result filter').click();
+  await visible('CHEMBL25');
+  await noOverflow();
+  await byRole('tab', 'Analytics').click();
+  await byRole('button', 'Weight').click();
+  await page.getByText('View chart data', { exact: true }).click();
+  const table = byRole('table', 'Molecular weight (g/mol) distribution data');
+  assert.ok(await table.getByRole('row').count() > 1);
+  const cluster = byRole('button', /Cluster \d+.*compounds/i).first();
+  await cluster.focus();
+  await cluster.press('Enter');
+  await visible(/Cluster \d+ Details/);
+  assert.equal(await cluster.getAttribute('aria-pressed'), 'true');
+  await noOverflow();
+  const toggle = byRole('button', /Switch to (light|dark) mode/);
+  const previous = await toggle.getAttribute('aria-label');
+  await toggle.click();
+  assert.notEqual(await toggle.getAttribute('aria-label'), previous);
+  await cluster.press('Space');
+  assert.equal(await cluster.getAttribute('aria-pressed'), 'false');
+  await noOverflow();
+});
+
 test('SMILES preserve aromaticity and name ambiguity requires a choice', async () => {
   await go('/results?query=c1ccccc1&type=smiles');
   await visible('CHEMBL277500');
@@ -132,6 +160,7 @@ test('a disjoint TE pair is shareable without showing a different product’s pe
   assert.equal(evidence.first.teCode, 'AB1');
   assert.equal(evidence.second.teCode, 'AB2');
   assert.equal(evidence.result.rule, 'B3');
+  assert.equal(evidence.ruleMeaning, meta.rules.B3.meaning);
   assert.equal(evidence.result.changePercent, null);
   assert.equal(evidence.snapshot, snapshot);
   assert.equal(evidence.sources.nadac.date, meta.nadac_week);
@@ -171,6 +200,33 @@ test('biologic evidence names the reference and does not infer a savings figure'
   assert.equal(evidence.result.rule, 'A3');
   assert.equal(evidence.second.referenceProduct, 'Lantus');
   assert.equal(evidence.result.changePercent, null);
+});
+
+test('different presentations keep the license finding separate from the selected pair', async () => {
+  await go('/alternatives?drug=Humira');
+  await byRole('button', /Compare two products/).click();
+  await page.getByLabel('First product').selectOption('BLA125057/001');
+  await page.getByLabel('Second product').selectOption('BLA761024/001');
+  const evidence = await download(/Download evidence/);
+  assert.equal(evidence.first.strength, '40MG/0.8ML');
+  assert.equal(evidence.second.strength, '20MG/0.4ML');
+  assert.equal(evidence.result.rule, 'U3');
+  assert.equal(evidence.result.licenseRule, 'A3');
+  assert.equal(evidence.ruleMeaning, (await dataset('biologics.json')).meta.rules.U3.meaning);
+  assert.equal(evidence.result.changePercent, null);
+  await visible(/U3 · Undetermined/);
+  await visible(/presentations differ or are incomplete/i);
+  await visible(/No verified acquisition cost comparison/);
+});
+
+test('separate originator licenses do not produce a follow-on or amount comparison', async () => {
+  const url = new URLSearchParams({ drug: 'Actemra', snapshot, first: 'BLA125276/001', second: 'BLA125472/001' });
+  await go('/alternatives?' + url);
+  const evidence = await download(/Download evidence/);
+  assert.equal(evidence.result.rule, 'B6');
+  assert.equal(evidence.result.changePercent, null);
+  assert.equal(evidence.ruleMeaning, (await dataset('biologics.json')).meta.rules.B6.meaning);
+  await visible(/distinct 351\(a\) licenses/i);
 });
 
 test('direct ATC lookup needs neither FDA file and offers no cross-ingredient comparison', async () => {
@@ -221,11 +277,17 @@ test('batch review handles only public IDs locally and compares imported snapsho
   const first = await download('Download review');
   assert.equal(first.snapshot, snapshot);
   assert.equal(first.records.length, 3);
+  assert.deepEqual(first.excludedRows, [
+    { line: 5, reason: 'Invalid product ID' }, { line: 6, reason: 'Duplicate product ID' },
+  ]);
+  assert.equal(first.excludedCount, 2);
   assert.equal(first.records[1].current.referenceProduct, 'Lantus');
   assert.ok(!JSON.stringify(first).includes('private-data'));
   assert.ok(!page.url().includes('NDA021368'));
   first.snapshot = '0000000000000000';
   first.records[0].current.teCode = 'AB7';
+  first.records[0].current.acquisitionCost = 6.25;
+  first.records[0].current.pricingUnit = 'ML';
   first.records[1].current = null;
   await byRole('button', 'Clear').click();
   await page.locator('input[type=file]').setInputFiles({
@@ -235,12 +297,26 @@ test('batch review handles only public IDs locally and compares imported snapsho
   await byRole('button', 'Review IDs').click();
   await visible('Changed');
   await visible('Added to index');
+  await visible(/\$6\.25000 per ML/);
+  await visible(/different pricing units/i);
   const second = await download('Download review');
   assert.equal(second.previousSnapshot, first.snapshot);
+  assert.deepEqual(second.excludedRows, []);
   assert.equal(second.records[0].previous.teCode, 'AB7');
   assert.equal(second.records[0].current.teCode, 'AB1');
   assert.equal(second.records[2].current, null);
   assert.deepEqual(remote, []);
+  await noOverflow();
+});
+
+test('all three lookup tabs remain accessible on a narrow viewport', async () => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await go('/alternatives?view=review');
+  const tabs = byRole('tablist', 'Lookup source');
+  await tabs.getByRole('tab', { selected: true }).waitFor();
+  assert.equal(await tabs.getByRole('tab').count(), 3);
+  assert.ok(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1
+    && [...el.querySelectorAll('[role="tab"]')].every(tab => tab.scrollWidth <= tab.clientWidth + 1)));
   await noOverflow();
 });
 

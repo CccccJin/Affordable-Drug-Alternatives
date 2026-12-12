@@ -8,6 +8,12 @@ import { labels, MAX_BYTES, parseList, readPrevious, review, type Previous } fro
 
 interface Props { orange: SubstitutabilityData; purple: BiologicsData }
 
+type ReviewRow = ReturnType<typeof review>['records'][number];
+
+const amount = (record: ReviewRow['current']) =>
+  record?.acquisitionCost && record.pricingUnit
+    ? '$' + record.acquisitionCost.toFixed(5) + ' per ' + record.pricingUnit : '—';
+
 const rows = (lines: number[]) => lines.slice(0, 12).join(', ') + (lines.length > 12 ? '…' : '');
 const example = 'NDA021368/003\nANDA216932/001\nBLA761201/001';
 
@@ -50,13 +56,14 @@ export const BatchReview = ({ orange, purple }: Props) => {
   const run = () => {
     setResult(undefined);
     try {
-      const { ids, invalid, duplicates } = parseList(text);
+      const parsed = parseList(text);
+      const { ids, invalid, duplicates } = parsed;
       const warnings = [];
       if (!ids.length) warnings.push('Enter at least one valid FDA product ID.');
       if (invalid.length) warnings.push('Invalid rows skipped — ' + rows(invalid));
       if (duplicates.length) warnings.push('Duplicate rows skipped — ' + rows(duplicates));
       setMessage(warnings.join('. '));
-      if (ids.length) setResult(review(ids, index, snapshot, prior));
+      if (ids.length) setResult(review(ids, index, snapshot, prior, parsed));
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Check the list and try again.');
     }
@@ -101,6 +108,10 @@ export const BatchReview = ({ orange, purple }: Props) => {
           </Typography>
           <Button variant="outlined" onClick={save}>Download review</Button>
         </Stack>
+        {result.excludedCount > 0 && <Typography variant="body2">
+          Excluded {result.excludedCount} rows. The download lists the first {result.excludedRows.length} by line
+          number and reason only.
+        </Typography>}
         <Typography variant="body2">An absent ID may be outside this index. Absence does not establish withdrawal.</Typography>
         <NadacDisclaimer />
         {result.records.map(row => (
@@ -111,9 +122,21 @@ export const BatchReview = ({ orange, purple }: Props) => {
             </Stack>
             {row.current && <Typography variant="body2" color="text.secondary">
               {[row.current.strength, row.current.dosageForm, row.current.route, row.current.device,
-                row.current.teCode, row.current.licenseType, row.current.referenceProduct].filter(Boolean).join(' · ')}
+                row.current.teCode, row.current.licenseType, row.current.rule && ('License ' + row.current.rule),
+                row.current.referenceProduct].filter(Boolean).join(' · ')}
             </Typography>}
-            {row.changed.map(key => (
+            {row.current && <Box sx={{ mt: 1 }}>
+              <Typography variant="body2" fontWeight={600}>{labels.acquisitionCost}</Typography>
+              <Typography variant="body2">
+                {row.previous && row.changed.some(key => ['acquisitionCost', 'ndc', 'pricingUnit', 'effectiveDate'].includes(key))
+                  ? amount(row.previous) + ' → ' + amount(row.current) : amount(row.current)}
+              </Typography>
+              {row.previous?.pricingUnit && row.current.pricingUnit && row.changed.includes('pricingUnit')
+                && <Typography variant="body2" color="text.secondary">
+                  Different pricing units. These amounts cannot be compared.
+                </Typography>}
+            </Box>}
+            {row.changed.filter(key => key !== 'acquisitionCost').map(key => (
               <Box key={key} sx={{ mt: 1 }}>
                 <Typography variant="body2" fontWeight={600}>{labels[key]}</Typography>
                 <Typography variant="body2">{row.previous?.[key] ?? '—'} → {row.current?.[key] ?? '—'}</Typography>

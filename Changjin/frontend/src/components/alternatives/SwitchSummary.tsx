@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Chip, Paper, Typography, alpha, useTheme } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import type { EquivalenceGroup } from '../../types/api';
-import { switchPair } from '../substitutability/groups';
+import { groupLabel, switchPair } from '../substitutability/groups';
 import { formatAmount } from '../substitutability/format';
 
 /**
@@ -22,7 +22,7 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
   const percent = group.savingPercent!;
   const tone = percent > 0 ? theme.palette.success : theme.palette.primary;
 
-  const side = (label: string, name: string, price: number | null, unit: string | null) => (
+  const side = (label: string, name: string, acquisitionCost: number | null, unit: string | null) => (
     <Box sx={{ minWidth: 0, flex: '1 1 240px' }}>
       <Typography variant="overline" color="text.secondary" sx={{ display: 'block' }}>
         {label}
@@ -38,7 +38,7 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
           color: 'text.secondary',
         }}
       >
-        NADAC ${formatAmount(price)} / {unit}
+        NADAC ${formatAmount(acquisitionCost)} / {unit}
       </Typography>
     </Box>
   );
@@ -88,6 +88,7 @@ export const SwitchSummary: React.FC<{ group: EquivalenceGroup }> = ({ group }) 
 
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1.5 }}>
         <Chip size="small" label={group.ingredient} />
+        <Chip size="small" variant="outlined" label={groupLabel(group)} />
         <Chip size="small" variant="outlined" label={`${group.dosageForm};${group.route}`} />
         <Chip size="small" variant="outlined" label={group.strength} />
       </Box>

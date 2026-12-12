@@ -87,6 +87,16 @@ class TestTheEndToEndFailures:
         assert verdict.verdict is Equivalence.NOT_EQUIVALENT
         assert verdict.rule == "R-06"
 
+    def test_leading_decimal_and_thousands_separator_cannot_shift_a_dose(self):
+        assert normalize_strength(".5 MG/ML").components == normalize_strength("0.5 MG/ML").components
+        assert normalize_strength(".5 MG/ML").components != normalize_strength("5 MG/ML").components
+        assert normalize_strength("1,000UNITS/10ML").components == normalize_strength("1000UNITS/10ML").components
+        assert normalize_strength("40MG/.8ML").components == normalize_strength("40MG/0.8ML").components
+
+    @pytest.mark.parametrize("value", ["5MG/0ML", "10MG;5MG/0.0ML", "1:0", "5MG;UNKNOWN"])
+    def test_invalid_denominator_or_missing_component_cannot_return_a_partial_match(self, value):
+        assert not normalize_strength(value).parsed
+
     def test_doxil_strengths_are_not_equal_at_equal_concentration(self):
         """The actual DOXIL failure, which was strength rather than dose form.
 

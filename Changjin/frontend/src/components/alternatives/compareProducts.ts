@@ -1,5 +1,6 @@
 import type { BiologicFamily, BiologicMember, EquivalenceGroup, PricedMember } from '../../types/api';
-import { groupCode, productId, sharedCodes } from '../substitutability/groups';
+import { samePresentation, verifiedFollowRule } from '../../services/api/biologicRelationship.ts';
+import { groupCode, productId, ruleForCode, sharedCodes } from '../substitutability/groups.ts';
 
 export type Product = { ingredient: string } & (
   | (PricedMember & Pick<EquivalenceGroup, 'strength' | 'dosageForm' | 'route'>)
@@ -25,7 +26,9 @@ export const products = (groups: EquivalenceGroup[], families: BiologicFamily[])
 };
 
 export type Comparison = {
-  rule: 'A1' | 'A2' | 'B3' | 'A3' | 'B4' | 'B5' | null;
+  rule: 'A1' | 'A2' | 'B3' | 'A3' | 'B4' | 'B5' | 'B6' | 'U3' | null;
+  /** Relationship to the named reference, recorded independently of a presentation match. */
+  licenseRule?: 'A3' | 'B4';
   reason: string;
   /** Change from the first selected product to the second. Positive means higher. */
   changePercent: number | null;
@@ -34,11 +37,6 @@ export type Comparison = {
 const unknown = (reason: string): Comparison => ({ rule: null, reason, changePercent: null });
 const quoted = (m: Product) => m.acquisitionCost !== null && Number.isFinite(m.acquisitionCost)
   && m.acquisitionCost > 0 && !!m.pricingUnit && /^\d{11}$/.test(m.ndc ?? '') && !!m.effectiveDate;
-
-const verifiedFollow = (m: BiologicMember) => !!m.referenceProduct && (
-  (m.grade === 'A' && m.rule === 'A3' && m.licenseType === '351(k) Interchangeable')
-  || (m.grade === 'B' && m.rule === 'B4' && m.licenseType === '351(k) Biosimilar')
-);
 
 export const compareProducts = (a: Product, b: Product): Comparison => {
   if (!a.productNumber || !b.productNumber || !a.applicationNumber || !b.applicationNumber
@@ -57,24 +55,30 @@ export const compareProducts = (a: Product, b: Product): Comparison => {
     }
     const shared = sharedCodes([a, b]);
     if (!shared.length) {
-      return { rule: 'B3', reason: 'No shared TE code. The two FDA subgroups do not establish equivalence between these products.', changePercent: null };
+      return { rule: 'B3', reason: 'No shared TE code.', changePercent: null };
     }
-    return { rule: shared.some(c => c.startsWith('AB')) ? 'A1' : 'A2',
+    return { rule: ruleForCode(shared.find(c => c.startsWith('AB')) ?? shared[0]),
       reason: 'Shared Orange Book TE code ' + shared.join(', ') + '.', changePercent };
   }
   if ('blaNumber' in a && 'blaNumber' in b && a.blaNumber && b.blaNumber && a.blaNumber !== b.blaNumber) {
-    if (verifiedFollow(a) && verifiedFollow(b) && a.referenceProduct === b.referenceProduct) {
-      return { rule: 'B5', reason: 'Each follow-on was evaluated against ' + a.referenceProduct
-        + '. The FDA findings do not establish interchangeability between the two follow-ons.', changePercent: null };
+    if ([a, b].every(m => m.grade === 'reference' && m.licenseType === '351(a)')) {
+      return { rule: 'B6', reason: 'Both records have distinct 351(a) licenses for ' + a.ingredient + '.',
+        changePercent: null };
+    }
+    if (verifiedFollowRule(a) && verifiedFollowRule(b) && a.referenceProduct === b.referenceProduct) {
+      return { rule: 'B5', reason: 'Each follow-on names ' + a.referenceProduct + ' as its reference product.', changePercent: null };
     }
     const [ref, follow] = a.grade === 'reference' ? [a, b] : [b, a];
-    if (ref.grade === 'reference' && ref.licenseType === '351(a)' && verifiedFollow(follow)
+    const licenseRule = verifiedFollowRule(follow);
+    if (ref.grade === 'reference' && ref.licenseType === '351(a)' && licenseRule
         && follow.referenceProduct === ref.tradeName) {
-      const interchangeable = follow.rule === 'A3';
-      return { rule: interchangeable ? 'A3' : 'B4',
-        reason: follow.tradeName + (interchangeable ? ' is designated interchangeable with '
-          : ' is listed as a biosimilar to ') + ref.tradeName + '. Review the specific presentations.',
-        changePercent: ref.device && ref.device === follow.device ? changePercent : null };
+      if (!samePresentation(ref, follow)) {
+        return { rule: 'U3', licenseRule, changePercent: null,
+          reason: licenseRule + ' describes the license relationship to ' + ref.tradeName + ' only.' };
+      }
+      return { rule: licenseRule, licenseRule,
+        reason: follow.tradeName + ' names ' + ref.tradeName + ' as its reference product. '
+          + 'The listed strength, dosage form, route and device match.', changePercent };
     }
   }
   return unknown('These records do not identify a verified reference relationship.');

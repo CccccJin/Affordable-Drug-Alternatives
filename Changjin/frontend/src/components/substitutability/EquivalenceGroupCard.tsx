@@ -14,17 +14,16 @@ import {
 import type { EquivalenceGroup } from '../../types/api';
 import { EvidenceList } from './EvidenceList';
 import { formatAmount, monoCell, numberCell } from './format';
-import { groupCode, productId, switchPair } from './groups';
+import { groupCode, groupLabel, productId, switchPair } from './groups';
 
 export const EquivalenceGroupCard: React.FC<{ group: EquivalenceGroup }> = ({ group }) => {
   const pair = switchPair(group);
   const code = groupCode(group);
-  const rule = code === 'AA' ? 'A2' : 'A1';
 
   return (
     <Box sx={{ mb: 3 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
-        {code && <Chip label={rule + ' · ' + code} color="primary" size="small" sx={{ fontWeight: 600 }} />}
+        {code && <Chip label={groupLabel(group)} color="primary" size="small" sx={{ fontWeight: 600 }} />}
         <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           {group.ingredient}
         </Typography>

@@ -110,7 +110,7 @@ def _quantity(value: float, unit: str) -> Quantity | None:
 
 
 # --- parsing --------------------------------------------------------------
-_NUM = r"(\d+(?:\.\d+)?)"
+_NUM = r"(?<![\d.,])(\d+(?:\.\d+)?|\.\d+)"
 _UNIT = r"([A-Za-z%]+)"
 
 _RATIO = re.compile(rf"{_NUM}\s*:\s*{_NUM}")
@@ -128,13 +128,15 @@ _UNPARSEABLE = ("N/A", "NA", "SEE PACKAGE INSERT", "SEE LABEL", "-", "")
 
 
 def _parse_component(text: str) -> Component | None:
-    text = text.strip()
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.strip())
     if not text:
         return None
 
     # Ratio first: "1:1000" would otherwise read as two plain numbers.
     m = _RATIO.search(text)
     if m:
+        if float(m.group(2)) == 0:
+            return None
         return Component(ratio=(float(m.group(1)), float(m.group(2))))
 
     m = _PERCENT.search(text)
@@ -153,6 +155,8 @@ def _parse_component(text: str) -> Component | None:
         denominator = _quantity(float(den_num) if den_num else 1.0, den_unit)
         if numerator is None or denominator is None:
             continue
+        if denominator.value <= 0:
+            return None
         if den_num and float(den_num) != 1.0:
             # "50MG/25ML" states the total in the pack and its volume.
             total = total or numerator
@@ -196,10 +200,10 @@ def normalize_strength(
         flags.add("salt_normalized")
 
     # ";" separates the components of a combination product in the Orange Book.
-    parts = [p for p in text.split(";") if p.strip()]
+    parts = text.split(";")
     components = tuple(c for c in (_parse_component(p) for p in parts) if c)
 
-    if not components:
+    if len(components) != len(parts):
         flags.add(f"unparsed_no_quantity:{text[:40]}")
         return NormalizedStrength(raw=raw, flags=frozenset(flags))
 

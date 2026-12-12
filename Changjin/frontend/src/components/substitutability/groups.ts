@@ -12,10 +12,21 @@ export const sharedCodes = (members: PricedMember[]) => {
   return codes(members[0]).filter(code => members.every(m => codes(m).includes(code)));
 };
 
+export const ruleForCode = (code: string) => code === 'AA' ? 'A2' : 'A1';
+
 export const groupCode = (group: EquivalenceGroup) => {
   const shared = sharedCodes(group.members);
-  if (group.sharedCode && !shared.includes(group.sharedCode)) return undefined;
-  return group.sharedCode ?? shared[0];
+  const code = group.sharedCode ?? shared[0];
+  if (!code || !shared.includes(code) || (code === 'AA' && group.route !== 'ORAL')) return undefined;
+  // Only the old format omitted both the subgroup and the rule.
+  if ((group.sharedCode !== undefined || group.rule !== undefined)
+      && group.rule !== ruleForCode(code)) return undefined;
+  return code;
+};
+
+export const groupLabel = (group: EquivalenceGroup) => {
+  const code = groupCode(group);
+  return code && (group.rule ?? ruleForCode(code)) + ' · ' + code;
 };
 
 export const switchPair = (group: EquivalenceGroup) => {

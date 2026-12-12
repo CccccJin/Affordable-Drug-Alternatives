@@ -21,6 +21,11 @@ npm run dev
 - In FDA products, try `Lipitor 20 mg` or `Cialis 20 mg`. Select two application
   and product numbers to see the supporting fields, share a snapshot-specific
   link or download JSON. Old links require re-selection after the data change.
+  A plain mass can use mg, g, gm, mcg, ug, µg or μg. For combinations and
+  concentrations, search by name and select a specific product.
+- For a biologic pair, `result.licenseRule` records the named reference finding.
+  A product-level `U3` calls for a check of strength, dosage form, route or device.
+  See the [presentation decision](../../docs/adr/0003-biologic-presentations.md).
 - WHO ATC classes can be opened by code (for example `C10AA`) or ingredient.
   They have no cross-ingredient ranking or inferred substitution.
 - Batch review accepts up to 200 distinct public product IDs, one per line,
@@ -28,7 +33,8 @@ npm run dev
   CSV/TXT file with an optional `product_id` header. Reopen a downloaded review JSON
   to inspect changes. Files are limited to 1 MB. This tab does not upload or
   persist the list. Keep patient data out of the tool. A missing record only
-  describes index coverage.
+  describes index coverage. The JSON counts skipped rows and includes line
+  numbers and reasons for the first 1,000. It omits their original text.
 - Results show up to 50 matches, paginated 20 at a time. Text filtering, sorting,
   compound details and CSV/JSON export are available. Empty filters can be cleared.
 - Analytics summarize the filtered result set, independently of pagination.
