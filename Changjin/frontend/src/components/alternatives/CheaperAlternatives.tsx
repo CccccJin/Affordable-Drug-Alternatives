@@ -254,7 +254,7 @@ const Lookup: React.FC = () => {
                 ? 'Check public product IDs and compare a previous review with the current FDA indexes.'
                 : direct
                   ? 'Browse substances by chemical subgroup. Classification alone does not establish equivalence.'
-                  : 'Enter a name with optional strength, an FDA product ID (NDA020702/002) or an 11-digit NDC.'}
+                  : 'Search by name with an optional strength (Humira 40 mg/0.4 mL), FDA product ID (NDA020702/002) or 11-digit NDC.'}
             </Typography>
           )}
           <Tabs
@@ -340,8 +340,20 @@ const Lookup: React.FC = () => {
             establish FDA status.{' '}
             {/^[\d-]+$/.test(result.query)
               ? 'Use the complete 11-digit NDC. Both indexes must load. Only a surveyed package linked to one product can be resolved.'
-              : 'Check the spelling or try the full name without a strength.'}
+              : result.knownName
+                ? 'The name is indexed. Check the full strength and any stated volume.'
+                : 'Check the spelling or try the full name without a strength.'}
           </Typography>
+          {result.knownName && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => submit(result.knownName!)}
+              sx={{ whiteSpace: 'normal', maxWidth: '100%', overflowWrap: 'anywhere' }}
+            >
+              Show all indexed strengths for {result.knownName}
+            </Button>
+          )}
           {result.suggestions.length > 0 && (
             <Stack
               direction="row"

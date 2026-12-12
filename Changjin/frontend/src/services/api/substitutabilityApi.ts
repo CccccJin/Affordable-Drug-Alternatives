@@ -1,4 +1,5 @@
 import { expandPackage, type WirePackage } from './packages.ts';
+import { splitStrength, strengthKey } from './strengthQuery.ts';
 import { indexKey, matchingNames, nameOrder } from './nameMatches.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import { switchPair } from '../../components/substitutability/groups.ts';
@@ -133,42 +134,23 @@ export const __resetSubstitutabilityCache = (): void => {
   inFlight = null;
 };
 
-// Keep all significant decimal digits. Rounding a user's mass to a nearby
-// labeled strength would present an unrequested product as an exact match.
-const massKey = (mass: string) => {
-  const match = /^(\d+(?:\.\d+)?|\.\d+)\s*(MCG|UG|\u039CG|MG|GM|G)$/.exec(mass);
-  if (!match) return null;
-  // Both micro signs (µ, μ) uppercase to Greek capital mu. FDA also writes GM for gram.
-  const shift = ['G', 'GM'].includes(match[2]) ? 3 : match[2] === 'MG' ? 0 : -3;
-  const [whole, fraction = ''] = match[1].split('.');
-  const digits = (whole + fraction).replace(/^0+/, '');
-  if (!digits) return null;
-  let end = digits.length;
-  while (digits[end - 1] === '0') end--;
-  return digits.slice(0, end) + 'e' + (shift - fraction.length + digits.length - end);
-};
+const orangeStrengthKey = (value: string) => strengthKey(value
+  .replace(/ \*\*See current Annual Edition, 1\.8 Description of Special Situations, Levothyroxine Sodium$/, '')
+  .replace(/^EQ\s+/, '').replace(/ BASE(?=\/|$)/, ''));
 
-/** Match whole names first, then an explicit single mass. Never drop an unknown suffix. */
+/** A registered name takes precedence over interpreting a strength suffix. */
 export const lookupGroups = (
   data: SubstitutabilityData,
   prefName: string | null | undefined,
 ): EquivalenceGroup[] => {
   if (!prefName) return [];
-  let name = indexKey(prefName);
-  let amount: string | null = null;
-  if (!Array.isArray(data.nameIndex[name])) {
-    const parts = /^(.+?)\s+([\d.]+\s*[A-Z\u039C]+)$/.exec(name);
-    if (!parts) return [];
-    name = parts[1];
-    amount = massKey(parts[2]);
-    if (!amount) return [];
-  }
+  const full = indexKey(prefName);
+  const query = Array.isArray(data.nameIndex[full]) ? null : splitStrength(full);
+  const name = query?.name ?? full;
   const indices = data.nameIndex[name];
   if (!Array.isArray(indices)) return [];
   return indices.map(i => data.groups[i]).filter(Boolean)
-    .filter(group => amount === null || amount === massKey(
-      group.strength.split('**')[0].trim().replace(/^EQ\s+/, '').replace(/\s+BASE$/, ''),
-    ))
+    .filter(group => !query || query.key === orangeStrengthKey(group.strength))
     .map(group => {
       if (group.savingPercent === null) return group;
       const pair = switchPair(group);

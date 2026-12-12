@@ -232,6 +232,39 @@ describe('switchPair', () => {
 });
 
 describe('specific product lookup', () => {
+  it('matches the written percentage without converting to a mass or collapsing dosage forms', async () => {
+    const source = await loadSubstitutability();
+    const groups = ['0.1%', '0.1%', '0.10MG', '0.1MG/ML', '1%', '0.1%;5%']
+      .map((strength, i) => ({ ...source.groups[0], strength, dosageForm: i ? 'GEL' : 'CREAM' }));
+    const data = { ...source, groups, nameIndex: { EXAMPLE: groups.map((_, i) => i) } };
+    for (const text of ['.1%', '0.100 %', '00.10000%']) {
+      expect(lookupGroups(data, 'Example ' + text).map(g => g.dosageForm)).toEqual(['CREAM', 'GEL']);
+    }
+    expect(lookupGroups(data, 'Example 1%').map(g => g.strength)).toEqual(['1%']);
+    for (const text of ['0%', '0,1%', '0.09999999999999999%', '0.1%/ml', '0.1 % cream', '0.1%%']) {
+      expect(lookupGroups(data, 'Example ' + text)).toEqual([]);
+    }
+  });
+
+  it('keeps explicit volumes separate from per-mL concentrations and plain masses', async () => {
+    const source = await loadSubstitutability();
+    const groups = ['200MG/5ML', '40MG/ML', '40MG/1ML', '40MG', 'EQ 20MG BASE/5ML',
+      '40MG/5ML;20MG/5ML', '40MG/5ML (8MG/ML)', '40MG/VIAL', '40MG **other text**']
+      .map(strength => ({ ...source.groups[0], strength }));
+    const data = { ...source, nameIndex: { EXAMPLE: groups.map((_, i) => i), 'EXAMPLE 40MG': [7] }, groups };
+    const results = (query: string) => lookupGroups(data, 'Example ' + query).map(g => g.strength);
+    expect(results('0.2g / 05.00 mL')).toEqual(['200MG/5ML']);
+    expect(results('40 mg/ML')).toEqual(['40MG/ML']);
+    expect(results('40000 mcg / 1ml')).toEqual(['40MG/1ML']);
+    expect(results('40 mg')).toEqual(['40MG']);
+    expect(results('40MG')).toEqual(['40MG/VIAL']); // The exact registered name wins.
+    expect(results('20 MG/5 ML')).toEqual(['EQ 20MG BASE/5ML']);
+    for (const suffix of ['20 mg', '80mg/2mL', '40mg//ml', '40mg/5ml', '40 mg / -1 ml', '40mg/1. ml',
+      '40mg/0ml', '40mg/1.00000000000000001ml', '200.00000000000001 mg/5 ml', '200mg/5ml/24h']) {
+      expect(results(suffix)).toEqual([]);
+    }
+  });
+
   it('preserves a leading decimal, microgram symbols and the FDA gram spelling', async () => {
     const source = await loadSubstitutability();
     const data = { ...source, nameIndex: { EXAMPLE: [0, 1, 2] },

@@ -101,6 +101,34 @@ describe('grade within a family', () => {
 });
 
 describe('lookupBiologics', () => {
+  it('matches the named product and exact labelled volume before offering family peers', async () => {
+    const source = await loadBiologics();
+    const original = source.families[0];
+    const family = { ...original, memberCount: 5, members: [
+      ...original.members,
+      { ...original.members[0], productNumber: '002', strength: '40MG/0.4ML' },
+      { ...original.members[2], productNumber: '002', strength: '80MG/0.8ML' },
+    ] };
+    const data = { ...source, families: [family] };
+    for (const query of ['Humira 40mg/.4ml', 'Adalimumab 40 mg / 0.400 mL', 'Humira .04 g/0.4ml']) {
+      const result = lookupBiologics(data, query);
+      expect(result).toHaveLength(1);
+      expect(result[0].members.map(m => m.strength)).toEqual(['40MG/0.4ML']);
+      expect(result[0].memberCount).toBe(5);
+      expect(result[0].savings).toEqual([]);
+    }
+    // Another family member has 80MG/0.8ML. It cannot answer a Humira query.
+    for (const suffix of ['40 mg', '80 mg/0.8 mL', '100 mg/mL', '40 mg/0.4000000000000001 mL',
+      '40 mg/-0.4ml', '40 mg/0 ml', '40 mg/04', '40mg/4ml XR', '40mg/0,4mL']) {
+      expect(lookupBiologics(data, 'Humira ' + suffix)).toEqual([]);
+    }
+    const [covered] = lookupBiologics(data, 'Simlandi 40000 μg / .8 ml');
+    expect(covered.members).toHaveLength(3);
+    expect(covered.savings).toHaveLength(1);
+    expect(lookupBiologics(data, 'Idacio 40 mg/0.8 mL')[0].savings).toHaveLength(0);
+    expect(lookupBiologics(data, 'Humira')[0].members).toHaveLength(5);
+  });
+
   it('finds a family by its reference brand', async () => {
     const data = await loadBiologics();
     expect(lookupBiologics(data, 'Humira')[0].molecule).toBe('ADALIMUMAB');

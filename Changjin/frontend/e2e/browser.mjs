@@ -757,6 +757,7 @@ test('misspelled FDA names offer manual corrections across both books and preser
   for (const text of ['Humira 1 mg', 'HUMIR4', 'HUMIR-XR', 'Lipitor 21 mg', 'Liptor 10']) {
     await field.fill(text);
     await field.press('Enter');
+    await visible(text);
     await visible(/No match in the loaded indexes/);
     assert.equal(await byRole('button', /^(LIPITOR|HUMIRA)$/).count(), 0);
   }
@@ -2149,4 +2150,80 @@ test('the batch review preserves the exact annotated field when comparing two re
   assert.deepEqual(after.records[0].changed, ['strength']);
   assert.equal(after.records[1].status, 'Unchanged');
   await noOverflow();
+});
+
+test('labelled liquid strengths keep the requested brand first and the full denominator in the evidence', async () => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await go('/');
+  const initial = byRole('combobox', 'Drug name and optional strength');
+  await initial.fill('Simlandi 40 mg / 0.4 mL');
+  await initial.press('Enter');
+  await visible(/1 biologic family for Simlandi 40 mg/);
+  await visible('15 of 62 licensed presentations');
+  const list = byRole('list', /Purple Book products/);
+  assert.equal(await list.getByRole('link').first().innerText(), 'BLA761299/001');
+  const options = await byRole('combobox', 'Biologic presentation').locator('option').allTextContents();
+  assert.equal(options.length, 3);
+  assert.ok(options.slice(1).every(label => label.startsWith('40MG/0.4ML')));
+  await byRole('button', /Compare two products/).click();
+  const first = page.getByLabel('First product');
+  assert.equal(await first.locator('option').nth(1).getAttribute('value'), 'BLA761299/001');
+  await first.selectOption('BLA761299/001');
+  await page.getByLabel('Second product').selectOption('BLA125057/007');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const pair = await download(/Download evidence/);
+  assert.equal(pair.first.strength, '40MG/0.4ML');
+  assert.equal(pair.second.strength, pair.first.strength);
+  assert.equal(pair.first.device, pair.second.device);
+  await noOverflow();
+  await go('/alternatives?drug=' + encodeURIComponent('Amoxil 0.4 g / 5 mL'));
+  await visible(/1 equivalence group for Amoxil/);
+  const small = byRole('list', /Orange Book products/);
+  assert.equal(await small.getByRole('link').first().innerText(), 'NDA050760/002');
+  assert.match(await body(), /ORAL · 400MG\/5ML/);
+  await noOverflow();
+  const field = byRole('combobox', /Brand or generic/);
+  for (const query of ['Amoxil 80 mg/ml', 'Amoxil 200 mg/5 ml', 'Idacio 40mg/0.4ml', 'Simlandi 40mg/0.4000000000000001ml']) {
+    await field.fill(query);
+    await field.press('Enter');
+    await visible(query);
+    await visible(/No match in the loaded indexes/);
+    assert.equal(await field.inputValue(), query);
+    assert.equal(await byRole('button', /Compare two products/).count(), 0);
+  }
+});
+
+test('an unmatched strength offers an explicit name-only search without rewriting the original link', async () => {
+  await page.setViewportSize({ width: 320, height: 660 });
+  await go('/alternatives?drug=' + encodeURIComponent('Idacio 40 mg/0.4 mL'));
+  await visible(/No match in the loaded indexes/);
+  const original = page.url();
+  assert.equal(await byRole('list', /Purple Book products/).count(), 0);
+  await byRole('button', /Show all indexed strengths for IDACIO/).click();
+  await visible(/1 biologic family for IDACIO/);
+  assert.equal(await byRole('combobox', /Brand or generic/).inputValue(), 'IDACIO');
+  await page.goBack();
+  await visible(/No match in the loaded indexes/);
+  assert.equal(page.url(), original);
+  await noOverflow();
+  await go('/alternatives?drug=' + encodeURIComponent('Dextroamphetamine sulfate 9999 mg'));
+  await visible(/Show all indexed strengths for DEXTROAMPHETAMINE SULFATE/);
+  await noOverflow();
+});
+
+test('a percentage remains a percentage across a shareable lookup and retains different dosage forms', async () => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await go('/alternatives?drug=' + encodeURIComponent('Adapalene .1%'));
+  await visible(/2 equivalence groups for Adapalene \.1%/);
+  assert.match(await body(), /CREAM · TOPICAL · 0\.1%/);
+  assert.match(await body(), /SOLUTION · TOPICAL · 0\.1%/);
+  assert.doesNotMatch(await body(), /0\.3%/);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await visible(/2 equivalence groups for Adapalene \.1%/);
+  await noOverflow();
+  const field = byRole('combobox', /Brand or generic/);
+  await field.fill('Adapalene 0.1 mg');
+  await field.press('Enter');
+  await visible(/No match in the loaded indexes/);
+  assert.equal(await byRole('heading', 'ADAPALENE').count(), 0);
 });

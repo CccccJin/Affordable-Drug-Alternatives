@@ -4,6 +4,8 @@ import {
 } from '../services/api/substitutabilityApi';
 import { biologicHighlights, loadBiologics, lookupBiologics } from '../services/api/biologicsApi';
 import { substitutabilityQueryKey } from './useSubstitutability';
+import { indexKey } from '../services/api/nameMatches';
+import { splitStrength } from '../services/api/strengthQuery';
 
 export const biologicsQueryKey = ['biologics'] as const;
 
@@ -26,11 +28,15 @@ export const useAlternatives = (query: string, enabled = true) => {
     : loading ? 'loading'
     : !orange.data && !purple.data ? 'unavailable'
     : !text ? 'idle' : 'no-match';
+  const name = status === 'no-match' ? splitStrength(indexKey(text))?.name : undefined;
+  const knownName = name && (Array.isArray(orange.data?.nameIndex[name])
+    || Array.isArray(purple.data?.nameIndex[name])) ? name : undefined;
   return {
+    knownName,
     status, query: text, groups, biologics, orange, purple,
     highlights: orange.data && !text ? topSavings(orange.data) : [],
     biologicHighlights: purple.data && !text ? biologicHighlights(purple.data) : [],
-    suggestions: status === 'no-match'
+    suggestions: status === 'no-match' && !knownName
       ? suggestNames({ nameIndex: { ...orange.data?.nameIndex, ...purple.data?.nameIndex } }, text, 6)
       : [],
   };

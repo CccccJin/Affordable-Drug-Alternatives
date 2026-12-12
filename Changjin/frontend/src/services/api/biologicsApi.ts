@@ -1,6 +1,7 @@
 import { samePresentation, verifiedFollowRule } from './biologicRelationship.ts';
 import { expandPackage, type WirePackage } from './packages.ts';
 import { indexKey } from './nameMatches.ts';
+import { splitStrength, strengthKey } from './strengthQuery.ts';
 import { readSnapshotJson, releaseInfo, type WireRelease } from './release.ts';
 import type {
   BiologicFamily,
@@ -175,14 +176,24 @@ export const lookupBiologics = (
   name: string | null | undefined
 ): BiologicFamily[] => {
   if (!name) return [];
-  const indices = data.nameIndex[indexKey(name)];
+  const full = indexKey(name);
+  const query = Array.isArray(data.nameIndex[full]) ? null : splitStrength(full);
+  const key = query?.name ?? full;
+  const indices = data.nameIndex[key];
   if (!Array.isArray(indices)) return [];
-  const key = indexKey(name);
-  return indices.map(i => data.families[i]).filter(Boolean).map(family => {
-    if (key === indexKey(family.molecule) || key === indexKey(family.referenceProduct ?? '')) {
-      return family;
+  return indices.map(i => data.families[i]).filter(Boolean).flatMap(family => {
+    const molecule = key === indexKey(family.molecule);
+    const members = query
+      ? family.members.filter(m => strengthKey(m.strength ?? '') === query.key)
+      : family.members;
+    if (query && (!members.length || (!molecule && !members.some(m => indexKey(m.tradeName) === key)))) {
+      return [];
     }
-    return { ...family, savings: family.savings.filter(s => indexKey(s.toName) === key) };
+    const reference = key === indexKey(family.referenceProduct ?? '');
+    const savings = family.savings.filter(s =>
+      (molecule || reference || indexKey(s.toName) === key)
+      && (!query || strengthKey(s.strength ?? '') === query.key));
+    return [{ ...family, members, savings }];
   });
 };
 

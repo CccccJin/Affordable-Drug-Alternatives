@@ -322,3 +322,42 @@ for (const q of queries) {
 console.log('Synthetic brand + mg', {queries: queries.size, exact, one, multiple})
 assert.equal(exact, queries.size)
 assert.equal(one + multiple, queries.size)
+
+// Use unconverted FDA spellings to check the complete result set for a
+// name and strength. Multiple routes or devices must remain selectable.
+const needles = new Map()
+function recordStrength(source, name, strength, ids) {
+  const key = JSON.stringify([source, name, strength])
+  if (!needles.has(key)) needles.set(key, new Set())
+  for (const id of ids) needles.get(key).add(id)
+}
+const groupNames = ob.groups.map(() => [])
+for (const [name, indices] of Object.entries(ob.nameIndex)) {
+  for (const i of indices) groupNames[i].push(name)
+}
+for (const [i, g] of ob.groups.entries()) {
+  const clean = g.strength.replace(/^EQ /, '').replace(' BASE/', '/').replace(/ BASE$/, '')
+  if (!/^[\d.]+(?:(?:MG|MCG|GM)\/[\d.]*ML|%)$/.test(clean)) continue
+  for (const name of groupNames[i]) {
+    recordStrength('orange', name, clean, g.members.map(productId))
+  }
+}
+for (const family of pb.families) {
+  for (const strength of new Set(family.members.map(m => m.strength))) {
+    if (!/^[\d.]+(?:MG|MCG|GM)(?:\/[\d.]*ML)?$/.test(strength)) continue
+    const members = family.members.filter(m => m.strength === strength)
+    for (const name of new Set([family.molecule, ...members.map(m => m.tradeName)])) {
+      recordStrength('purple', name, strength, members.map(productId))
+    }
+  }
+}
+const checkedLookups = { orange: 0, purple: 0 }
+for (const [label, expected] of needles) {
+  const [source, name, strength] = JSON.parse(label)
+  const query = name + ' ' + strength.toLowerCase().replace('/', ' / ')
+  const result = source === 'orange' ? lookupGroups(ob, query) : lookupBiologics(pb, query)
+  const ids = new Set(result.flatMap(group => group.members.map(productId)))
+  assert.deepEqual(ids, expected, query)
+  checkedLookups[source]++
+}
+console.log('Volume or percent (Orange Book) and simple strengths (Purple Book)', checkedLookups)

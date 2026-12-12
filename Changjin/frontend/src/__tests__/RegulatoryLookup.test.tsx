@@ -163,3 +163,20 @@ it('rejects an NDC belonging to the other product without silently selecting the
   fireEvent.change(screen.getByLabelText('First package'), { target: { value: '00001000102' } });
   expect(await screen.findByText(/39.0% lower than the first/i)).toBeVisible();
 });
+
+it('only broadens a known name with an unmatched strength after an explicit request', async () => {
+  show('/alternatives?drug=brand%2040mg%2F5mL');
+  await screen.findByText(/no match in the loaded indexes/i);
+  expect(screen.getByRole('combobox', { name: /brand or generic/i })).toHaveValue('brand 40mg/5mL');
+  expect(screen.queryByText(/NDA001222/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /show all indexed strengths for BRAND/i }));
+  await screen.findByText(/1 equivalence group for BRAND/i);
+  expect(screen.getByRole('combobox', { name: /brand or generic/i })).toHaveValue('BRAND');
+  expect(screen.getAllByText(/NDA001222/).length).toBeGreaterThan(0);
+});
+
+it('does not drop an unverified name or a malformed strength from the lookup', async () => {
+  show('/alternatives?drug=brand%2010mg%2F-5ml');
+  await screen.findByText(/no match in the loaded indexes/i);
+  expect(screen.queryByRole('button', { name: /show all indexed strengths/i })).toBeNull();
+});

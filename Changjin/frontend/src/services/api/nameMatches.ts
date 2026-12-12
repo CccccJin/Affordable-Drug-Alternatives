@@ -1,3 +1,5 @@
+import { splitStrength } from './strengthQuery.ts';
+
 /** Keys used by the regulatory indexes. Structure strings must keep their case. */
 export const indexKey = (name: string) => name.trim().toUpperCase().replace(/\s+/g, ' ');
 
@@ -42,7 +44,7 @@ export function namedFirst<T extends { tradeName: string }>(rows: T[], query = '
   if (!full) return rows;
   const target = rows.some(row => indexKey(row.tradeName) === full)
     ? full
-    : full.replace(/\s+[\d.]+\s*(?:MCG|UG|ΜG|MG|GM|G)$/, '');
+    : splitStrength(full)?.name ?? full;
   const selected: T[] = [];
   const rest: T[] = [];
   for (const row of rows) {
