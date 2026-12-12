@@ -22,6 +22,7 @@ import {
   Alert,
   CircularProgress,
   alpha,
+  useTheme,
 } from '@mui/material';
 import type { Compound } from '../../types/api';
 import { rdkitService } from '../../services/rdkit/rdkitService';
@@ -66,6 +67,7 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
   compounds,
   className,
 }) => {
+  const { palette } = useTheme();
   const [selectedCluster, setSelectedCluster] = useState<number | null>(null);
   const [colorScheme, setColorScheme] = useState<'similarity' | 'properties'>('similarity');
 
@@ -276,8 +278,9 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
               ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <ScatterChart>
-                  <CartesianGrid />
+                  <CartesianGrid stroke={palette.divider} />
                   <XAxis
+                    stroke={palette.text.secondary}
                     type="number"
                     dataKey="x"
                     name="MDS1"
@@ -285,13 +288,14 @@ export const ClusteringVisualization: React.FC<ClusteringVisualizationProps> = (
                     tickFormatter={(v: number) => v.toFixed(2)}
                   />
                   <YAxis
+                    stroke={palette.text.secondary}
                     type="number"
                     dataKey="y"
                     name="MDS2"
                     domain={['dataMin - 0.05', 'dataMax + 0.05']}
                     tickFormatter={(v: number) => v.toFixed(2)}
                   />
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip isAnimationActive={false} content={<CustomTooltip />} />
                   <Scatter
                     name="Compounds"
                     data={clusteringData.points}

@@ -1427,6 +1427,7 @@ async function contrast(graph, kind = 'molecule') {
     }
     const bg = light(surface);
     const colors = kind === 'text' ? new Set([getComputedStyle(root).color])
+      : kind === 'labels' ? new Set([...root.querySelectorAll('svg text')].map(label => getComputedStyle(label).fill))
       : new Set([...root.querySelectorAll('path')].flatMap(path => {
         const style = getComputedStyle(path);
         return [style.fill, style.stroke].filter(c => c !== 'none');
@@ -2548,4 +2549,38 @@ test('returning after a transient route failure retries the module and preserves
   assert.equal(new URL(page.url()).hash, '#' + url);
   assert.equal(await page.getByLabel('First product').inputValue(), params.get('first'));
   assert.equal(await page.getByLabel('Second product').inputValue(), params.get('second'));
+});
+
+test('distribution tooltips and chart axes stay legible in dark mode and with reduced motion', async () => {
+  await page.setViewportSize({ width: 375, height: 810 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await go('/results?query=Aspirin&type=name');
+  await byRole('button', 'Switch to light mode').waitFor();
+  await byRole('tab', 'Analytics').click();
+  await byRole('button', /Cluster \d+.*compounds/).first().waitFor();
+  const charts = page.locator('.recharts-wrapper');
+  assert.equal(await charts.count(), 2);
+  for (const chart of await charts.all()) {
+    const ratio = await contrast(chart, 'labels');
+    assert.ok(ratio >= 4.5, 'axis or count label contrast ' + ratio);
+  }
+  for (const button of ['Weight', 'Similarity']) {
+    await byRole('button', button).click();
+    const plot = byRole('img', /distribution\. Exact counts/);
+    await plot.scrollIntoViewIfNeeded();
+    const bars = plot.locator('.recharts-bar-rectangle path');
+    await bars.first().waitFor();
+    const nonempty = await bars.evaluateAll(elements => elements.findIndex(e => e.getBoundingClientRect().height > 5));
+    assert.ok(nonempty >= 0);
+    await bars.nth(nonempty).hover();
+    const tooltip = plot.locator('.recharts-default-tooltip');
+    await tooltip.waitFor();
+    const lines = await tooltip.locator('p,li').all();
+    assert.ok(lines.length >= 2, 'tooltip includes the interval and its count');
+    for (const text of lines) {
+      const value = await contrast(text, 'text');
+      assert.ok(value >= 4.5, 'tooltip text contrast ' + value);
+    }
+    await noOverflow();
+  }
 });
