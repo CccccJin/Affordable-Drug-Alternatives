@@ -19,7 +19,7 @@ medium neg    Morgan/Tanimoto >= 0.7, not therapeutically equivalent
 easy neg      random pairing
 ============  ==========================================================
 
-The dev/test split is by **active moiety**, assigned from a hash of the
+The dev/test split is by **Orange Book ingredient key**, assigned from a hash of the
 ingredient name, so no ingredient can appear on both sides and a pair can never
 straddle the split. It is written to disk with a manifest hash before the
 retrieval index is constructed.
@@ -387,14 +387,22 @@ class Builder:
             },
             "pairs": [asdict(p) for p in kept],
         }
-        blob = json.dumps(payload["pairs"], sort_keys=True).encode()
-        payload["meta"]["manifest_sha256"] = hashlib.sha256(blob).hexdigest()
+        payload["meta"]["manifest_sha256"] = _manifest(payload["pairs"])
         return payload
+
+
+def _manifest(pairs: list[dict]) -> str:
+    return hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
 
 
 def build(force: bool = False) -> dict:
     if EVALSET_JSON.exists() and not force:
-        return json.loads(EVALSET_JSON.read_text())
+        payload = json.loads(EVALSET_JSON.read_text())
+        pairs = payload.get("pairs") if isinstance(payload, dict) else None
+        if (not isinstance(pairs, list) or not isinstance(payload.get("meta"), dict)
+                or payload["meta"].get("manifest_sha256") != _manifest(pairs)):
+            raise ValueError("The evaluation pairs do not match their manifest. Restore the frozen label file.")
+        return payload
     payload = Builder().build()
     EVALSET_JSON.write_text(json.dumps(payload, indent=1))
     return payload

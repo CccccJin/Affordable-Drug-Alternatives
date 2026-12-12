@@ -23,7 +23,7 @@ codes, so these metrics test the identifier chain -- RXCUI to NDC to application
 to TE code -- plus strength matching and ``AB<n>`` subgroup logic. They are a
 measure of plumbing correctness, not of classification skill.
 
-The dev/test split is by active moiety and is frozen, with a manifest hash,
+The dev/test split is by Orange Book ingredient key and is frozen, with a manifest hash,
 before the retrieval index is built. Retrieval configuration is chosen on dev;
 every headline number is reported on test.
 
@@ -37,7 +37,7 @@ import argparse
 import json
 import statistics
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,13 +71,13 @@ class Retriever:
         self.fps = self.struct["fps"]
         self.rng = random.Random(seed)
 
-        self.products = [
-            r for r in self.conn.execute(
-                "SELECT appl_no, product_no, ingredient_key, ingredient, dosage_form, "
-                "route, strength, strength_key, te_code, appl_type, trade_name "
-                "FROM ob_product WHERE mkt_type = 'RX'")
-            if r["ingredient_key"] in self.fps
-        ]
+        # A fingerprint is needed for structural retrieval only. Keep the
+        # complete marketed denominator for FDA product and RxCUI checks.
+        self.marketed = self.conn.execute(
+            "SELECT appl_no, product_no, ingredient_key, ingredient, dosage_form, "
+            "route, strength, strength_key, te_code, appl_type, trade_name "
+            "FROM ob_product WHERE mkt_type = 'RX'").fetchall()
+        self.products = [r for r in self.marketed if r["ingredient_key"] in self.fps]
         self.by_ingredient: dict[str, list] = defaultdict(list)
         for r in self.products:
             self.by_ingredient[r["ingredient_key"]].append(r)
@@ -164,13 +164,13 @@ class Metrics:
 
 class Evaluator:
     def __init__(self, split: str = "test"):
+        self.payload = ES.build()
         self.adj = Adjudicator()
         self.retr = Retriever(self.adj)
-        self.payload = ES.build()
         self.split = split
         self.pairs = [p for p in self.payload["pairs"] if p["split"] == split]
         self.by_appl = {}
-        for r in self.retr.products:
+        for r in self.retr.marketed:
             self.by_appl.setdefault(r["appl_no"], []).append(r)
 
     # -- layer 1 -----------------------------------------------------------
@@ -179,16 +179,22 @@ class Evaluator:
         positives = [p for p in self.pairs if p["stratum"] == "positive"]
         hits_any = {k: 0 for k in k_values}
         hits_exact = {k: 0 for k in k_values}
-        evaluated, tie_sizes, ranks = 0, [], []
+        evaluated = unavailable = missing_fingerprints = 0
+        tie_sizes, ranks = [], []
         kmax = max(k_values)
 
         for p in positives:
             q = self._product(p, "a")
             t = self._product(p, "b")
             if q is None or t is None:
+                unavailable += 1
+                continue
+            size = self.retr.tie_group_size(q["ingredient_key"])
+            if not size or not self.retr.tie_group_size(t["ingredient_key"]):
+                missing_fingerprints += 1
                 continue
             evaluated += 1
-            tie_sizes.append(self.retr.tie_group_size(q["ingredient_key"]))
+            tie_sizes.append(size)
             cands = self.retr.candidates(q, kmax)
             first_any = first_exact = None
             for i, (r, _s) in enumerate(cands, 1):
@@ -207,6 +213,8 @@ class Evaluator:
 
         return {
             "queries": evaluated,
+            "unavailable_labels": unavailable,
+            "missing_fingerprints": missing_fingerprints,
             "recall_any": {k: hits_any[k] / evaluated if evaluated else None for k in k_values},
             "recall_exact": {k: hits_exact[k] / evaluated if evaluated else None for k in k_values},
             "median_rank_first_equivalent": statistics.median(ranks) if ranks else None,
@@ -230,6 +238,40 @@ class Evaluator:
                 rows = [r for r in rows if r["trade_name"] == names[0 if side == "a" else 1]]
         return rows[0] if len(rows) == 1 else None
 
+    def _check_label(self, pair, verdict):
+        """Keep concept outcomes separate from verification of the labelled FDA products."""
+        rows = [self._product(pair, side) if pair.get("appl_" + side) else None for side in "ab"]
+        details = getattr(verdict, "details", {})
+
+        def ref(application, number):
+            return f"{application}/{number}" if application and number else None
+
+        labelled = [
+            ref(pair.get("appl_" + side), pair.get("product_" + side) or (row and row["product_no"]))
+            for side, row in zip("ab", rows)
+        ]
+        cited = [ref(details.get(side + "_appl_no"), details.get(side + "_product_no"))
+                 for side in "ab"]
+        if any(row is None for row in rows):
+            outcome = "unavailable"
+        elif labelled[0] == labelled[1] or not is_ab_equivalent(*rows):
+            outcome = "no_shared_ab"
+        elif verdict.rule_id == "A1" and cited == labelled:
+            outcome = "cited_pair"
+        else:
+            # Generic RxCUIs can reach several different applications. An
+            # alternate citation counts only if *both* labelled product IDs are
+            # independently reachable for the corresponding concepts.
+            def matches(side, expected):
+                resolved = self.adj.resolve(pair["rxcui_" + side])
+                return any(ref(r["appl_no"], r["product_no"]) == expected for r in resolved.ob_rows)
+
+            if not all(matches(side, expected) for side, expected in zip("ab", labelled)):
+                outcome = "mapping_conflict"
+            else:
+                outcome = "also_supported" if verdict.rule_id == "A1" else "other_rule"
+        return {"labelled_products": labelled, "cited_products": cited, "label_check": outcome}
+
     # -- layer 2 -----------------------------------------------------------
     def layer2(self, progress=True) -> dict:
         """Grade-A precision/recall/F1, computed once per negative stratum."""
@@ -239,15 +281,20 @@ class Evaluator:
             if progress and i % 100 == 0:
                 print(f"    adjudicated {i}/{total} pairs ...", flush=True)
             v = self.adj.judge(p["rxcui_a"], p["rxcui_b"])
+            audit = self._check_label(p, v) if p["stratum"] == "positive" else {}
+            if p["stratum"] == "medium_negative" and p.get("tanimoto") is not None:
+                audit = {key: p[key] for key in ("tanimoto", "ingredient_a", "ingredient_b")}
             verdicts[p["stratum"]].append({
-                "pair": p, "grade": v.grade, "rule": v.rule_id})
+                "pair": p, "grade": v.grade, "rule": v.rule_id, "audit": audit})
 
         pos = verdicts["positive"]
         pos_tp = sum(1 for r in pos if r["grade"] == "A")
         pos_fn = len(pos) - pos_tp
+        counts = Counter(r["audit"]["label_check"] for r in pos)
+        evidence = dict(counts, supported=counts["cited_pair"] + counts["also_supported"])
 
         out = {"positives": {"n": len(pos), "graded_A": pos_tp,
-                             "missed": pos_fn,
+                             "missed": pos_fn, "product_evidence": evidence,
                              "recall": pos_tp / len(pos) if pos else None,
                              "grade_breakdown": self._breakdown(pos)},
                "by_stratum": {}}
@@ -268,7 +315,7 @@ class Evaluator:
             }
         out["_verdicts"] = {k: [{"grade": r["grade"], "rule": r["rule"],
                                  "a": r["pair"]["rxcui_a"], "b": r["pair"]["rxcui_b"],
-                                 "note": r["pair"]["note"]}
+                                 "note": r["pair"]["note"], **r["audit"]}
                                 for r in v] for k, v in verdicts.items()}
         return out
 
@@ -317,18 +364,22 @@ class Evaluator:
             if q is None:
                 unavailable += 1
                 continue
-            _side, members = self.adj.a_grade_group(p["rxcui_a"])
+            side, members = self.adj.a_grade_group(p["rxcui_a"])
             # A legacy label can combine the RxCUI of one presentation with
             # the FDA product of another. Count the miss without suggesting a
             # candidate for the wrong formulation.
             matched = next((m for m in members if m["appl_no"] == q["appl_no"]
                             and m["product_no"] == q["product_no"]), None)
-            if members and matched is None:
+            # Group expansion adds equivalent peers. Only the direct RxCUI
+            # mapping can establish which product the label asked about.
+            if members and (matched is None or not any(
+                    row["appl_no"] == q["appl_no"] and row["product_no"] == q["product_no"]
+                    for row in side.ob_rows)):
                 conflicts += 1
                 no_rec += 1
                 details.append({"query": q["trade_name"], "query_rxcui": p["rxcui_a"],
                                 "top1": None, "correct": False,
-                                "reason": "labelled product absent from resolved query group"})
+                                "reason": "labelled product absent from direct query mapping or eligible group"})
                 continue
             cands = [m for m in members if m is not matched]
             if not cands:

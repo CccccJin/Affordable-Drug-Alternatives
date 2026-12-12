@@ -527,3 +527,156 @@ def test_real_multistrength_applications_do_not_bridge_combinations(a, b, expect
     adj = Adjudicator(offline=True)
     assert adj.judge(a, b).grade != "A"
     assert {row["strength"] for row in adj.a_grade_group(a)[1]} == {expected}
+
+
+@pytest.fixture
+def unindexed_products(tmp_path, monkeypatch, request):
+    """One FDA pair has no chemical fingerprint. A second label lacks a marketed product."""
+    import sqlite3
+    import evaluate
+    from subst_data import build_db, grade, rxnav
+
+    class Rx:
+        def concept(self, cui):
+            return rxnav.Concept(cui, tty="SCD", strengths=("X 10 MG",),
+                                 dose_forms=("Oral Tablet",), ndc9=("2", "3") if cui == "2" else (cui,))
+
+    db = tmp_path / "market.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(build_db.SCHEMA)
+        for cui, app, kind in (("1", "NDA000001", "N"), ("2", "ANDA000002", "A")):
+            conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES (?,?)", (cui, app))
+            conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
+                         "strength,strength_key,dosage_form,route,mkt_type,te_code,trade_name,appl_type) "
+                         "VALUES (?,'001','X','X','10MG','10MG','TABLET','ORAL','RX','AB',?,?)",
+                         (app, "Drug " + cui, kind))
+        if getattr(request, "param", "") == "multiple":
+            conn.execute("INSERT INTO ndc_product (ndc9,appl_no) VALUES ('3','ANDA000003')")
+            for app, number, dose, code in (("NDA000001", "003", "20MG", "AB"),
+                                            ("ANDA000002", "003", "20MG", "AB"),
+                                            ("ANDA000003", "001", "10MG", "AB"),
+                                            ("ANDA000004", "001", "10MG", "AB2")):
+                conn.execute("INSERT INTO ob_product (appl_no,product_no,ingredient,ingredient_key,"
+                             "strength,strength_key,dosage_form,route,mkt_type,te_code,trade_name,appl_type) "
+                             "VALUES (?,?,'X','X',?,?,'TABLET','ORAL','RX',?,?,?)",
+                             (app, number, dose, dose, code, app, "N" if app.startswith("NDA") else "A"))
+    pair = dict(split="test", stratum="positive", rxcui_a="1", rxcui_b="2",
+                appl_a="NDA000001", appl_b="ANDA000002", product_a="001", product_b="001",
+                ingredient_a="X", ingredient_b="X", strength_a="10MG", strength_b="10MG",
+                note="Drug 1 vs Drug 2")
+    labels = tmp_path / "labels.json"
+    pairs = [pair, dict(pair, product_a="002")]
+    if getattr(request, "param", "") == "multiple":
+        pairs.extend([dict(pair, appl_b="ANDA000003"),
+                      dict(pair, strength_a="20MG", strength_b="20MG", product_a="003", product_b="003"),
+                      dict(pair, appl_b="ANDA000004")])
+    if getattr(request, "param", "") == "peer":
+        pairs = [dict(pair, rxcui_a="2", rxcui_b="1")]
+    if getattr(request, "param", "") == "similar":
+        pairs.extend(dict(pair, stratum="medium_negative", ingredient_b="Y", tanimoto=t)
+                     for t in (1.0, 0.9999, 0.8))
+    import hashlib
+    digest = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
+    labels.write_text(json.dumps({"pairs": pairs, "meta": {"manifest_sha256": digest}}))
+    monkeypatch.setattr(ES, "EVALSET_JSON", labels)
+    monkeypatch.setattr(grade, "DB_PATH", db)
+    monkeypatch.setattr(rxnav, "get_backend", lambda **_: Rx())
+    monkeypatch.setattr(evaluate, "build_structures", lambda: {"fps": {}})
+    ev = evaluate.Evaluator()
+    try:
+        yield ev
+    finally:
+        ev.adj.conn.close()
+
+
+def test_marketed_product_evaluation_does_not_require_a_retrieval_fingerprint(unindexed_products):
+    result = unindexed_products.end_to_end(progress=False)
+    assert result["queries"] == result["top1_correct"] == 1
+    assert result["unavailable_labels"] == 1
+    assert result["examples"][0]["top1_appl"] == "ANDA000002"
+    retrieval = unindexed_products.layer1()
+    assert retrieval["queries"] == 0
+    assert retrieval["unavailable_labels"] == 1
+    assert retrieval["missing_fingerprints"] == 1
+
+
+def test_concept_result_alone_does_not_verify_the_labelled_product_pair(unindexed_products):
+    result = unindexed_products.layer2(progress=False)
+    # The two labels ask about the same RxCUIs. Only one identifies real products.
+    assert result["positives"]["graded_A"] == 2
+    audit = result["positives"]["product_evidence"]
+    assert audit["supported"] == 1
+    assert audit["cited_pair"] == 1
+    assert audit["unavailable"] == 1
+    checks = result["_verdicts"]["positive"]
+    assert [row["label_check"] for row in checks] == ["cited_pair", "unavailable"]
+    assert checks[0]["labelled_products"] == ["NDA000001/001", "ANDA000002/001"]
+    assert checks[0]["cited_products"] == checks[0]["labelled_products"]
+    assert checks[1]["labelled_products"] == ["NDA000001/002", "ANDA000002/001"]
+
+
+@pytest.mark.parametrize("unindexed_products", ["multiple"], indirect=True)
+def test_product_audit_distinguishes_alternate_evidence_from_wrong_dose_or_code(unindexed_products):
+    result = unindexed_products.layer2(progress=False)
+    assert result["positives"]["graded_A"] == 5
+    audit = result["positives"]["product_evidence"]
+    assert audit["supported"] == 2
+    assert audit["cited_pair"] == 1 and audit["also_supported"] == 1
+    assert audit["mapping_conflict"] == audit["no_shared_ab"] == audit["unavailable"] == 1
+    checks = result["_verdicts"]["positive"]
+    assert checks[3]["label_check"] == "mapping_conflict"
+    assert checks[4]["label_check"] == "no_shared_ab"
+
+
+@pytest.mark.parametrize("unindexed_products", ["peer"], indirect=True)
+def test_membership_of_a_peer_cannot_confirm_the_labelled_query_product(unindexed_products):
+    # The label reverses the two concept IDs. They share a TE code but the
+    # queried concept reaches the generic directly and never the brand.
+    result = unindexed_products.end_to_end(progress=False)
+    assert result["queries"] == result["query_conflicts"] == 1
+    assert result["top1_correct"] == result["ranked_by_acquisition_cost"] == 0
+    assert result["examples"][0]["top1"] is None
+
+
+def _report(ev):
+    from subst_data.eval_report import render
+    return render({
+        "split": "test", "meta": {"split_salt": "fixture", "test_fraction": 0.7, "seed": 7,
+                                  "tanimoto_threshold": 0.7, "manifest_sha256": "a" * 64},
+        "layer1": ev.layer1(), "layer2": ev.layer2(progress=False),
+        "end_to_end": ev.end_to_end(progress=False),
+    })
+
+
+@pytest.mark.parametrize("unindexed_products", ["multiple"], indirect=True)
+def test_report_separates_missing_structures_from_label_evidence(unindexed_products):
+    report = _report(unindexed_products)
+    assert "| Missing retrieval fingerprint | 4 |" in report
+    assert "| Unavailable or ambiguous marketed pair | 1 |" in report
+    assert "| Both labelled products supported | 2 |" in report
+    assert "| RxCUI mapping conflict | 1 |" in report
+    assert "| Current records lack a shared AB subgroup | 1 |" in report
+    assert "A1" in report
+    assert "Every residual" not in report
+
+
+@pytest.mark.parametrize("unindexed_products", ["similar"], indirect=True)
+def test_report_keeps_observed_fingerprint_scores_without_inferring_identity(unindexed_products, tmp_path, monkeypatch):
+    # The in-memory run must not consult a replaced or removed label file.
+    monkeypatch.setattr(ES, "EVALSET_JSON", tmp_path / "missing.json")
+    report = _report(unindexed_products)
+    assert "| 1.0000 | 1 |" in report
+    assert "| 0.90 to below 1.00 | 1 |" in report
+    assert "| 0.80 to below 0.90 | 1 |" in report
+    assert "identical moiety" not in report
+
+
+def test_evaluator_stops_if_labelled_dose_changes_after_the_manifest_is_frozen(unindexed_products, tmp_path):
+    from evaluate import Evaluator
+
+    path = tmp_path / "labels.json"
+    labels = json.loads(path.read_text())
+    labels["pairs"][0]["strength_a"] = "15MG"
+    path.write_text(json.dumps(labels))
+    with pytest.raises(ValueError, match="manifest"):
+        Evaluator()

@@ -1,7 +1,8 @@
 """Render the stratified evaluation report."""
 from __future__ import annotations
 
-from datetime import date
+from collections import Counter
+from datetime import datetime, timezone
 
 
 def pct(x):
@@ -19,52 +20,23 @@ STRATUM_LABEL = {
 }
 
 
-def medium_tier_composition(split: str) -> dict | None:
-    """Describe what the Tanimoto >= 0.70 tier actually contains.
-
-    A similarity threshold is only as meaningful as the pairs it admits, so the
-    report states the distribution rather than asking the reader to trust it.
-    """
-    try:
-        import json
-        from . import evalset as ES
-        from .structures import build as build_struct
-        from rdkit import Chem, RDLogger
-        RDLogger.DisableLog("rdApp.*")
-    except Exception:
-        return None
-    if not ES.EVALSET_JSON.exists():
-        return None
-    payload = json.loads(ES.EVALSET_JSON.read_text())
-    med = [x for x in payload["pairs"]
-           if x["stratum"] == "medium_negative" and x["split"] == split]
-    if not med:
-        return None
-    parents = build_struct().get("parents", {})
-
-    def tiny(key):
-        smi = parents.get(key)
-        if not smi:
-            return True
-        mol = Chem.MolFromSmiles(smi)
-        return mol is None or mol.GetNumHeavyAtoms() <= 6
-
-    bands = {"identical moiety (1.00)": 0, "0.90-0.99": 0, "0.80-0.89": 0, "0.70-0.79": 0}
-    for x in med:
-        t = x["tanimoto"]
-        if t >= 0.999:
-            bands["identical moiety (1.00)"] += 1
-        elif t >= 0.90:
-            bands["0.90-0.99"] += 1
-        elif t >= 0.80:
-            bands["0.80-0.89"] += 1
+def _medium_scores(records):
+    """Use the values frozen in this run, independent of later cache changes."""
+    bands = {"1.0000": 0, "0.90 to below 1.00": 0, "0.80 to below 0.90": 0,
+             "0.70 to below 0.80": 0}
+    for row in records:
+        value = row["tanimoto"]
+        if value == 1:
+            bands["1.0000"] += 1
+        elif 0.9 <= value < 1:
+            bands["0.90 to below 1.00"] += 1
+        elif 0.8 <= value < 0.9:
+            bands["0.80 to below 0.90"] += 1
+        elif 0.7 <= value < 0.8:
+            bands["0.70 to below 0.80"] += 1
         else:
-            bands["0.70-0.79"] += 1
-    inorganic = sum(1 for x in med if tiny(x["ingredient_a"]) or tiny(x["ingredient_b"]))
-    examples = sorted(med, key=lambda z: -z["tanimoto"])[:5]
-    return {"n": len(med), "bands": bands, "inorganic": inorganic,
-            "examples": [(x["ingredient_a"], x["ingredient_b"], x["tanimoto"])
-                         for x in examples]}
+            raise ValueError("Unexpected medium-tier fingerprint score")
+    return bands
 
 
 def render(res: dict) -> str:
@@ -72,41 +44,28 @@ def render(res: dict) -> str:
     meta = res["meta"]
     w = L.append
 
-    w("# Stratified Evaluation — Substitutability Pipeline")
+    w("# Regulatory Substitutability evaluation")
     w("")
-    w(f"Generated {date.today().isoformat()} by `python evaluate.py run`. "
-      f"Reported on the **{res['split'].upper()}** split.")
+    w(f"Generated {datetime.now(timezone.utc).date().isoformat()} UTC by `python evaluate.py run` "
+      f"on the **{res['split'].upper()}** split.")
     w("")
-    w("## How to read these numbers")
+    w("The labels and the adjudicator both use FDA Orange Book therapeutic equivalence codes. "
+      "This replay checks identifiers, dosage forms, strengths and code intersections. "
+      "It cannot establish clinical suitability or predict patient payments.")
     w("")
-    w("> **The adjudicator reads FDA's therapeutic-equivalence codes; it does not "
-      "predict them.** The labels come from those same codes, so layer-2 metrics "
-      "do not measure classification skill on a hidden concept. What they measure "
-      "is the identifier chain — RXCUI to NDC to application number to TE code — "
-      "together with strength matching and `AB<n>` subgroup logic. A wrong answer "
-      "here is a plumbing fault, and that is exactly what these strata are built "
-      "to expose.")
-    w("")
-    w("The three negative strata are reported separately throughout. Merging them "
-      "would let the random pairs, which are trivially separable, mask the hard "
-      "ones that share a therapeutic class.")
-    w("")
-
-    # --- dataset -----------------------------------------------------------
     w("## 1. Evaluation set")
     w("")
-    w(f"Split by **active moiety** — no ingredient appears on both sides, so no "
-      f"pair can straddle the split. Assignment is a hash of the ingredient name "
-      f"(salt `{meta['split_salt']}`), fixed before the retrieval index was built.")
+    w("The split hashes the Orange Book ingredient key and excludes pairs that cross the split. "
+      "Two keys can still share a molecular fingerprint. Results use the frozen pair list.")
     w("")
-    w(f"- Test fraction: **{pct(meta['test_fraction'])}** of ingredients")
-    w(f"- Sampling seed: `{meta['seed']}`")
-    w(f"- Tanimoto threshold for the medium tier: **{meta['tanimoto_threshold']}**")
-    w(f"- Manifest SHA-256: `{meta['manifest_sha256'][:32]}…`")
+    w(f"- Test fraction of ingredient keys **{pct(meta['test_fraction'])}**")
+    w(f"- Split salt `{meta['split_salt']}` and sampling seed `{meta['seed']}`")
+    w(f"- Medium tier threshold **{meta['tanimoto_threshold']}**")
+    w(f"- Pair manifest SHA-256 `{meta['manifest_sha256']}`")
     w("")
     att = meta.get("attrition") or {}
     if att:
-        w("Attrition during construction:")
+        w("### Exclusions and sampling during construction")
         w("")
         w("| Cause | Pairs |")
         w("|---|---:|")
@@ -117,21 +76,21 @@ def render(res: dict) -> str:
     # --- layer 1 -----------------------------------------------------------
     w("## 2. Layer 1 — retrieval (recall@k)")
     w("")
-    w("Candidate generation by Morgan/Tanimoto similarity over active moieties. "
-      "The query is the originator product; a hit means a genuine AB-equivalent "
-      "reached the candidate list.")
+    w("The structure index ranks marketed products by Morgan fingerprint similarity. "
+      "The query starts from the labelled originator. Retrieval requires a fingerprint "
+      "and two identifiable marketed products. The following sections check FDA products "
+      "independently of fingerprint availability.")
     w("")
     n_pos = l2["positives"]["n"]
-    skipped = n_pos - l1["queries"]
-    w(f"Queries evaluated: **{l1['queries']}** of {n_pos} positive pairs in the split.")
-    if skipped > 0:
-        w("")
-        w(f"> {skipped} positives ({skipped / n_pos * 100:.1f}%) are excluded from "
-          "layer 1 because their active moiety has no resolved structure — the "
-          "ChEMBL synonym match covers most Orange Book ingredients but not all, "
-          "and a retriever cannot rank a molecule it has no fingerprint for. They "
-          "remain in the layer-2 and end-to-end numbers, which do not depend on "
-          "structure.")
+    w("| Scope | Pairs |")
+    w("|---|---:|")
+    w(f"| Positive labels | {n_pos} |")
+    w(f"| Retrieval queries | {l1['queries']} |")
+    if "unavailable_labels" in l1:
+        w(f"| Unavailable or ambiguous marketed pair | {l1['unavailable_labels']} |")
+        w(f"| Missing retrieval fingerprint | {l1['missing_fingerprints']} |")
+    else:
+        w(f"| Excluded from retrieval | {n_pos - l1['queries']} |")
     w("")
     w("| k | recall@k (any true equivalent) | recall@k (the specific paired product) |")
     w("|---:|---:|---:|")
@@ -140,33 +99,57 @@ def render(res: dict) -> str:
     for k in sorted(l1["recall_any"], key=int):
         w(f"| {k} | **{pct(l1['recall_any'][k])}** | {pct(l1['recall_exact'].get(k))} |")
     w("")
-    w(f"- Median rank of the first true equivalent: **{l1['median_rank_first_equivalent']}**")
-    w(f"- Median number of marketed products sharing the query's active moiety: "
-      f"**{l1['median_products_sharing_moiety']}** (max {l1['max_products_sharing_moiety']})")
+    w(f"Median rank of the first AB match among queries with a hit was "
+      f"**{l1['median_rank_first_equivalent'] or 'n/a'}**. "
+      f"The median number of products with the query ingredient key was "
+      f"**{l1['median_products_sharing_moiety'] or 'n/a'}** "
+      f"(maximum {l1['max_products_sharing_moiety'] or 'n/a'}).")
     w("")
-    w("> **What limits this number.** A structure-only retriever scores every "
-      "product of the same active moiety *identically* — Tanimoto 1.0 — because "
-      "fingerprints cannot see strength or dosage form. AB equivalence requires "
-      "matching strength, so the retriever cannot rank the right product above "
-      "the wrong strength of the same drug; ordering inside that tie is arbitrary. "
-      "The 'any true equivalent' column is therefore the operationally meaningful "
-      "one: the downstream adjudicator filters the tie group, and it only needs "
-      "one genuine equivalent to survive into the candidate list.")
+    w("A shared fingerprint gives products the same retrieval score even when their "
+      "strengths and dosage forms differ. The order inside a tie affects exact-product recall.")
     w("")
-
-    # --- layer 2 -----------------------------------------------------------
-    w("## 3. Layer 2 — adjudication, by negative difficulty")
+    w("## 3. Adjudication of RxCUI pairs")
     w("")
     p = l2["positives"]
-    w(f"Positives: **{p['n']}** pairs, **{p['graded_A']}** graded A "
-      f"(recall **{pct(p['recall'])}**), {p['missed']} missed.")
+    w(f"Among **{p['n']}** positive labels, **{p['graded_A']}** returned a positive rule "
+      f"for the two concepts (**{pct(p['recall'])}**). {p['missed']} did not.")
     w("")
-    w(f"Grade distribution on positives: "
-      + ", ".join(f"`{g}` {n}" for g, n in p["grade_breakdown"].items()))
+    checks = l2.get("_verdicts", {})
+
+    def rule_counts(stratum):
+        counts = Counter(item["rule"] for item in checks.get(stratum, ()))
+        return ", ".join(f"`{key}` {count}" for key, count in sorted(counts.items()))
+
+    if checks.get("positive"):
+        w("Positive labels grouped by rule — " + rule_counts("positive"))
+        w("")
+    audit = p.get("product_evidence")
+    if audit is not None:
+        w("### Verification of the two labelled FDA products")
+        w("")
+        w("One RxCUI may reach several applications. A supported label requires a current "
+          "shared AB subgroup, a matching presentation, a direct mapping on each side and an "
+          "`A1` result. Another pair cited for the same concepts only counts when the labelled "
+          "products can also be verified. The first six rows partition all positive labels.")
+        w("")
+        w("| Evidence | Pairs |")
+        w("|---|---:|")
+        for key, description in [
+            ("cited_pair", "Ruling cites both labelled products"),
+            ("also_supported", "Different citation, both labelled products verified separately"),
+            ("mapping_conflict", "RxCUI mapping conflict"),
+            ("unavailable", "Unavailable or ambiguous marketed pair"),
+            ("no_shared_ab", "Current records lack a shared AB subgroup"),
+            ("other_rule", "Mapped pair with another rule"),
+            ("supported", "Both labelled products supported"),
+        ]:
+            w(f"| {description} | {audit.get(key, 0)} |")
+        w("")
+    w("### Negative labels by difficulty")
     w("")
-    w("Precision uses the same positive set against one negative stratum at a time. "
-      "Unresolved positives remain misses. Specificity uses only assessed negatives, "
-      "with unresolved cases reported separately.")
+    w("Precision and recall below describe concept results. Each stratum uses the same positive "
+      "set. Unresolved positives count as misses. Unresolved negatives are excluded from "
+      "specificity and shown separately.")
     w("")
     w("| Negative stratum | Definition | n | Unresolved | False positives | Specificity | Precision | Recall | F1 |")
     w("|---|---|---:|---:|---:|---:|---:|---:|---:|")
@@ -187,53 +170,40 @@ def render(res: dict) -> str:
         if not s:
             continue
         label, _ = STRATUM_LABEL[key]
-        w(f"- **{label}** grade distribution: "
-          + ", ".join(f"`{g}` {n}" for g, n in s["grade_breakdown"].items()))
+        if checks.get(key):
+            w(f"- **{label}** — " + rule_counts(key))
     w("")
 
-    comp = medium_tier_composition(res["split"])
-    if comp:
-        w("### What the medium tier actually contains")
+    med = checks.get("medium_negative", ())
+    if med and all("tanimoto" in row for row in med):
+        w("### Structural similarity in the medium tier")
         w("")
-        w("A similarity threshold is only as meaningful as the pairs it admits:")
+        w("The frozen labels record Tanimoto scores to four decimal places. A value of 1.0000 "
+          "cannot establish ingredient identity or therapeutic equivalence.")
         w("")
-        w("| Tanimoto band | Pairs |")
+        w("| Recorded Tanimoto score | Pairs |")
         w("|---|---:|")
-        for band, n in comp["bands"].items():
+        for band, n in _medium_scores(med).items():
             w(f"| {band} | {n} |")
         w("")
-        w(f"The {comp['bands']['identical moiety (1.00)']} pairs at 1.00 are the "
-          "hardest negatives available: an identical active moiety in a different "
-          "salt or ester form, which no fingerprint can separate. Examples:")
+        for row in sorted(med, key=lambda item: -item["tanimoto"])[:5]:
+            w(f"- `{row['tanimoto']:.4f}` {row['ingredient_a']} vs {row['ingredient_b']}")
         w("")
-        for a, b, t in comp["examples"]:
-            w(f"- `{t:.3f}` {a} vs {b}")
-        w("")
-        if comp["inorganic"]:
-            w(f"> **Caveat.** {comp['inorganic']} of {comp['n']} pairs are mineral or "
-              "electrolyte salts where the active species is the cation, but the "
-              "largest-organic-fragment rule selects the shared anion — so potassium "
-              "chloride and sodium chloride both reduce to `[Cl-]` and score 1.00. "
-              "These are legitimate failures of structure-based retrieval on "
-              "inorganics, not mislabelled pairs, but they are not organic "
-              "near-misses either.")
-            w("")
 
     # --- end to end --------------------------------------------------------
     w("## 4. End-to-end product matching")
     w("")
-    w("The Python check starts from a labelled RxCUI and uses the adjudicator's "
-      "`a_grade_group`. A conflicting query product stays in the denominator with no candidate. "
-      "For packages with a common pricing unit and TE code, the check selects the lowest "
-      "verified pharmacy acquisition cost. When comparison is unavailable it uses FDA ID order. "
-      "A correct top result must independently share the query's AB subgroup, ingredient, "
-      "form, route and strength. This tests product matching, not clinical suitability.")
+    w("This check starts with the originator RxCUI and uses the directly mapped FDA "
+      "product as the comparison baseline. A conflicting query stays in the denominator and "
+      "receives no candidate. When a TE code and pricing unit match, verified pharmacy "
+      "acquisition costs determine the order. Otherwise the check uses FDA product IDs. "
+      "A correct result must match the ingredient, form, route, strength and AB subgroup.")
     w("")
     w(f"| Metric | Value |")
     w("|---|---:|")
     w(f"| Originators evaluated | {e2e['queries']} |")
     if "unavailable_labels" in e2e:
-        w(f"| Label unavailable in retrieval index, excluded | {e2e['unavailable_labels']} |")
+        w(f"| Unavailable or ambiguous marketed query, excluded | {e2e['unavailable_labels']} |")
     if "ranked_by_acquisition_cost" in e2e:
         w(f"| Ranked by verified acquisition cost | {e2e['ranked_by_acquisition_cost']} |")
     if "query_conflicts" in e2e:
@@ -266,27 +236,14 @@ def render(res: dict) -> str:
     # --- limitations -------------------------------------------------------
     w("## 5. What this evaluation does not establish")
     w("")
-    w("1. **Not a prediction task.** Ground truth and the adjudicator both derive "
-      "from Orange Book TE codes. High layer-2 scores mean the identifier chain "
-      "resolves correctly, not that the system discovered equivalence.")
-    w("2. **Positives are restricted to mappable pairs.** A pair is only usable "
-      "when both products reach an RXCUI, so products outside the mapping are "
-      "absent from the numerator and the denominator alike. Section 1 reports "
-      "that attrition.")
-    w("3. **The dose-form filter is coarser than the Orange Book\'s own field.** "
-      "Dosage form is pinned from RxNorm\'s `DF` relation, which separates a "
-      "capsule from an orally disintegrating tablet but not `TABLET, FOR "
-      "SUSPENSION` from `TABLET`, nor an enteric-coated `EN-TABS` from a plain "
-      "tablet — RxNorm calls both of those \'Oral Tablet\'. Every residual "
-      "end-to-end miss is this one category. Closing it needs a mapping from "
-      "RxNorm dose forms onto Orange Book dosage-form strings, which does not "
-      "exist in either source.")
-    w("4. **Retrieval is structure-only.** No strength or dosage-form signal is "
-      "available to it, which caps recall@10 whenever a molecule has many "
-      "marketed products. That is a property of the retriever, not a bug.")
-    w("5. **The medium tier depends on a similarity threshold.** Tanimoto >= 0.70 "
-      "on Morgan radius-2 fingerprints; a different radius or threshold would "
-      "change the tier's membership and therefore its difficulty.")
-    w("6. **Single point in time.** Orange Book, NDC directory and NADAC all move; "
-      "the manifest hash identifies the exact pair set these numbers came from.")
+    w("1. The source records and labels overlap. Apparent agreement cannot establish "
+      "independent predictive accuracy.")
+    w("2. Initial sampling required mappable RxCUIs. A frozen label can later point to "
+      "another strength or an unavailable product. The product checks above retain these gaps.")
+    w("3. Dose form, route, active ingredients, fill volume and TE subgroup all matter. "
+      "A missing or ambiguous mapping can leave a relationship undetermined.")
+    w("4. The medium tier depends on the fingerprint settings and similarity threshold. "
+      "A shared fingerprint cannot establish a regulatory relationship.")
+    w("5. The pair manifest identifies the evaluation labels. Source releases can change "
+      "even when that manifest stays the same.")
     return "\n".join(L) + "\n"
