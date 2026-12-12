@@ -67,7 +67,10 @@ test('search uses one corpus scan, history reuses it, reload and filters have di
   assert.match(await body(), /VAZALORE\s+CHEMBL25\s+100\.0%/);
   assert.equal(await scans(), 1);
   await byRole('button', 'History').click();
-  await page.getByText('Aspirin', { exact: true }).first().click();
+  // Lazy navigation may still show the previous result chip after the URL changes.
+  await byRole('heading', 'Search history').waitFor();
+  await page.getByRole('listitem').getByRole('button', { name: /Aspirin/i }).click();
+  await page.waitForURL(/#\/results\?query=Aspirin(?:&|$)/);
   await visible('CHEMBL25');
   assert.equal(await scans(), 1);
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -258,7 +261,8 @@ test('details have real descriptors, a working export, and favorites persist on 
   await byRole('button', 'History').click();
   await visible('Favorite compounds');
   await page.getByRole('button', { name: 'CHEMBL15980', exact: true }).click();
-  await visible('CHEMBL15980');
+  await page.waitForURL(/#\/results\?query=CHEMBL15980(?:&|$)/);
+  await card.getByRole('button', { name: 'View details' }).waitFor();
 });
 
 test('batch review handles only public IDs locally and compares imported snapshots', async () => {
